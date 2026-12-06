@@ -615,14 +615,14 @@ export component UtilityModals inherits Rectangle {
 }
 
 export component VoiceHudOverlay inherits Rectangle {
-    x: (parent.width - self.width) / 2;
-    y: parent.height - self.height - 28px;
-    width: 560px;
-    height: 92px;
+    width: 100%;
+    height: 100%;
 
     LiquidGlassPanel {
-        width: 100%;
-        height: 100%;
+        x: (parent.width - self.width) / 2;
+        y: parent.height - self.height - 28px;
+        width: 560px;
+        height: 92px;
         corner-radius: 24px;
         active: Store.voice-listening;
 
