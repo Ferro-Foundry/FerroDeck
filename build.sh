@@ -31,10 +31,21 @@ fi
 JAR="$SDK/platforms/android-34/android.jar"
 [ -f "$JAR" ] || JAR=$(find "$SDK/platforms" -name "android.jar" 2>/dev/null | sort -V | tail -n1 || true)
 
+SLINT_JAR="$SDK/platforms/android-35/android.jar"
+[ -f "$SLINT_JAR" ] || SLINT_JAR="$JAR"
+
 for f in "$BT/aapt2" "$BT/d8" "$JAR"; do
     [ -e "$f" ] || { echo "Missing $f — install Android SDK build-tools and android-34." >&2; exit 1; }
 done
+
+export ANDROID_JAR="$SLINT_JAR"
+export ANDROID_PLATFORM="$(basename "$(dirname "$SLINT_JAR")")"
+if [ -f "$BT/lib/d8.jar" ]; then
+    export ANDROID_D8_JAR="$BT/lib/d8.jar"
+fi
 export PATH="$BT:$SDK/platform-tools:$PATH"
+
+echo "Build env: ANDROID_HOME=$ANDROID_HOME ANDROID_JAR=$ANDROID_JAR ANDROID_PLATFORM=$ANDROID_PLATFORM JAVA_HOME=${JAVA_HOME:-}"
 
 rm -rf build && mkdir -p build/apk/lib build/gen build/classes build/dex
 
@@ -62,7 +73,6 @@ javac -encoding UTF-8 --release 11 -classpath "$JAR" \
 "$BT/d8" --release --min-api 24 --lib "$JAR" --output build/dex $(find build/classes -name '*.class')
 
 cp build/dex/classes.dex build/apk/classes.dex
-# Add dex & native .so libs into unsigned APK (store uncompressed or standard zip, zipalign handles alignment)
 (cd build/apk && zip -q -r ../unsigned.apk classes.dex lib)
 
 "$BT/zipalign" -p -f 4 build/unsigned.apk build/aligned.apk
