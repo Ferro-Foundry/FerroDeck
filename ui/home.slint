@@ -55,8 +55,6 @@ export component HomeScreen inherits Rectangle {
                 color: #ffffffdd;
                 horizontal-alignment: Store.clock-align == "left" ? left
                                     : Store.clock-align == "right" ? right : center;
-                drop-shadow-blur: 10px;
-                drop-shadow-color: #00000066;
             }
             Text {
                 text: Store.time-text;
@@ -69,8 +67,6 @@ export component HomeScreen inherits Rectangle {
                 color: #ffffffc8;
                 horizontal-alignment: Store.clock-align == "left" ? left
                                     : Store.clock-align == "right" ? right : center;
-                drop-shadow-blur: 22px;
-                drop-shadow-color: #00000055;
             }
         }
     }
@@ -89,8 +85,6 @@ export component HomeScreen inherits Rectangle {
                 font-weight: 700;
                 font-size: 74px;
                 color: #ffffffef;
-                drop-shadow-blur: 18px;
-                drop-shadow-color: #00000077;
             }
             Text {
                 text: Store.date-text;
