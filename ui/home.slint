@@ -1,0 +1,414 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Store, AppItem, CwItem, WidgetCard } from "theme.slint";
+import { LiquidGlassPanel, StatusPillChip, AppTileCard, GlassPillButton } from "components.slint";
+
+export component HomeScreen inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    clip: true;
+
+    private property <length> dock-tile-w: (132px * clamp(Store.dock-scale-pct, 50, 150)) / 100;
+    private property <length> dock-tile-h: (80px * clamp(Store.dock-scale-pct, 50, 150)) / 100;
+    private property <int> dock-cols: max(3, floor((root.width - 96px) / (root.dock-tile-w + 10px)));
+    private property <length> dash-card-w: max(220px, (root.width - 100px) / 3.0);
+    private property <length> dash-card-h: 112px;
+    private property <int> dash-rows: max(1, floor((Store.widgets.length + 2) / 3.0));
+
+    // Layer 0: Full-bleed Wallpaper / Scene background
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Store.bg-image;
+        image-fit: cover;
+    }
+
+    // Top subtle cinematic vignette
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 140px;
+        background: @linear-gradient(180deg, #00000066 0%, #00000000 100%);
+    }
+
+    // Layer 1: Giant Apple tvOS Liquid Glass Clock (behind Night Scenes foreground depth cutout)
+    if Store.look-mode == "scenes" || Store.ambient-mode : Rectangle {
+        x: Store.clock-align == "left" ? 42px
+         : Store.clock-align == "right" ? parent.width - self.width - 42px
+         : (parent.width - self.width) / 2;
+        y: Store.ambient-mode ? 72px : 38px;
+        width: 440px;
+        height: 196px;
+
+        animate x { duration: 300ms; easing: ease-out; }
+        animate y { duration: 300ms; easing: ease-out; }
+
+        VerticalLayout {
+            spacing: -6px;
+            alignment: start;
+
+            Text {
+                text: Store.date-text;
+                font-family: Theme.font-regular;
+                font-weight: 600;
+                font-size: 14px;
+                color: #ffffffdd;
+                horizontal-alignment: Store.clock-align == "left" ? left
+                                    : Store.clock-align == "right" ? right : center;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: #00000066;
+            }
+            Text {
+                text: Store.time-text;
+                font-family: Store.clock-style == "rounded" ? Theme.font-clock-rounded
+                           : Store.clock-style == "tall" ? Theme.font-clock
+                           : Theme.font-clock-duo;
+                font-weight: 700;
+                font-size: Store.clock-style == "tall" ? 142px : 124px;
+                letter-spacing: Store.clock-style == "tall" ? -2px : -4px;
+                color: #ffffffc8;
+                horizontal-alignment: Store.clock-align == "left" ? left
+                                    : Store.clock-align == "right" ? right : center;
+                drop-shadow-blur: 22px;
+                drop-shadow-color: #00000055;
+            }
+        }
+    }
+
+    // Classic Big Clock
+    if Store.look-mode == "classic" && !Store.ambient-mode : Rectangle {
+        x: 42px;
+        y: 64px;
+        width: 420px;
+        height: 136px;
+        VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: Store.time-text;
+                font-family: Theme.font-clock-duo;
+                font-weight: 700;
+                font-size: 74px;
+                color: #ffffffef;
+                drop-shadow-blur: 18px;
+                drop-shadow-color: #00000077;
+            }
+            Text {
+                text: Store.date-text;
+                font-family: Theme.font-regular;
+                font-weight: 600;
+                font-size: 14px;
+                color: #ffffffcc;
+            }
+        }
+    }
+
+    // Layer 2: Foreground Depth Cutout PNG (clouds / peaks / trees overlapping lower clock)
+    if Store.look-mode == "scenes" || Store.ambient-mode : Image {
+        width: 100%;
+        height: 100%;
+        source: Store.fg-image;
+        image-fit: cover;
+    }
+
+    // Bottom Dock Vignette
+    if !Store.ambient-mode : Rectangle {
+        x: 0;
+        y: parent.height - 260px;
+        width: 100%;
+        height: 260px;
+        background: @linear-gradient(180deg, #00000000 0%, #05060ab0 55%, #05060ae6 100%);
+    }
+
+    // Ambient Exit Hit-area
+    if Store.ambient-mode : TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { Store.ambient-mode = false; }
+    }
+
+    // Layer 3: Interactive tvOS Home UI
+    if !Store.ambient-mode : VerticalLayout {
+        width: 100%;
+        height: 100%;
+        padding-top: 18px;
+        padding-left: 34px;
+        padding-right: 34px;
+        padding-bottom: 14px;
+        spacing: 10px;
+
+        // TOP STATUS ROW
+        HorizontalLayout {
+            height: 36px;
+            alignment: space-between;
+
+            HorizontalLayout {
+                spacing: 7px;
+                StatusPillChip {
+                    badge: Store.profile-emoji;
+                    text: Store.profile-name;
+                    focused: Store.home-section == 0 && Store.focus-idx == 0;
+                    clicked => { Store.dispatch("open_profiles", "", ""); }
+                }
+                StatusPillChip {
+                    badge: Store.has-ethernet ? "🖧" : "📶";
+                    text: Store.wifi-status;
+                    focused: Store.home-section == 0 && Store.focus-idx == 1;
+                    clicked => { Store.dispatch("open_control_center", "wifi", ""); }
+                }
+                StatusPillChip {
+                    badge: "↻";
+                    text: "";
+                    focused: Store.home-section == 0 && Store.focus-idx == 2;
+                    clicked => { Store.dispatch("refresh_home", "", ""); }
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 7px;
+                StatusPillChip {
+                    badge: "🎙";
+                    text: "Assistant";
+                    accent-mic: true;
+                    focused: Store.home-section == 0 && Store.focus-idx == 3;
+                    clicked => { Store.dispatch("open_voice", "", ""); }
+                }
+                StatusPillChip {
+                    badge: "🔍";
+                    text: "Search";
+                    focused: Store.home-section == 0 && Store.focus-idx == 4;
+                    clicked => { Store.dispatch("open_search", "", ""); }
+                }
+                StatusPillChip {
+                    badge: "⛅";
+                    text: Store.weather-temp;
+                    focused: Store.home-section == 0 && Store.focus-idx == 5;
+                    clicked => { Store.dispatch("open_weather", "", ""); }
+                }
+                StatusPillChip {
+                    badge: "☰";
+                    text: "Control";
+                    focused: Store.home-section == 0 && Store.focus-idx == 6;
+                    clicked => { Store.dispatch("open_control_center", "", ""); }
+                }
+                StatusPillChip {
+                    badge: "⚙";
+                    text: "";
+                    focused: Store.home-section == 0 && Store.focus-idx == 7;
+                    clicked => { Store.dispatch("open_settings", "", ""); }
+                }
+            }
+        }
+
+        // Scrollable Body: Top Spacer + Continue Watching + Dock + 11 Dashboard Widgets
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                spacing: 12px;
+                padding-top: Store.home-section == 3 ? 6px : (Store.dock-rows >= 2 ? 64px : 112px);
+                padding-bottom: 24px;
+                animate padding-top { duration: 220ms; easing: ease-out; }
+
+                // CONTINUE WATCHING SHELF
+                if Store.cw-items.length > 0 : VerticalLayout {
+                    spacing: 6px;
+                    Text {
+                        text: "CONTINUE WATCHING & TOP PICKS";
+                        font-family: Theme.font-regular;
+                        font-weight: 700;
+                        font-size: 10px;
+                        letter-spacing: 0.8px;
+                        color: #ffffffaa;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        for cw[i] in Store.cw-items : Rectangle {
+                            width: 176px;
+                            height: 64px;
+                            border-radius: 14px;
+                            clip: true;
+                            background: (Store.home-section == 1 && Store.focus-idx == i) ? #ffffffff : #14182299;
+                            border-width: (Store.home-section == 1 && Store.focus-idx == i) ? 2px : 1px;
+                            border-color: (Store.home-section == 1 && Store.focus-idx == i) ? #ffffffff : #ffffff30;
+                            TouchArea {
+                                clicked => { Store.dispatch("open_cw_item", cw.key, ""); }
+                            }
+                            VerticalLayout {
+                                padding: 9px;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: cw.title;
+                                    font-family: Theme.font-regular;
+                                    font-weight: 600;
+                                    font-size: 12px;
+                                    color: (Store.home-section == 1 && Store.focus-idx == i) ? #101218 : #ffffff;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: cw.sub != "" ? cw.sub : cw.badge;
+                                    font-size: 10px;
+                                    color: (Store.home-section == 1 && Store.focus-idx == i) ? #101218aa : #ffffff99;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // LIQUID GLASS MULTI-ROW APPS DOCK
+                LiquidGlassPanel {
+                    corner-radius: 22px;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: "APPS DOCK";
+                                font-family: Theme.font-regular;
+                                font-weight: 700;
+                                font-size: 10.5px;
+                                letter-spacing: 0.8px;
+                                color: #ffffffbb;
+                                vertical-alignment: center;
+                            }
+                            HorizontalLayout {
+                                spacing: 8px;
+                                GlassPillButton {
+                                    height: 28px;
+                                    radius: 14px;
+                                    label: "All Apps (\{Store.other-apps.length + Store.dock-row0.length + Store.dock-row1.length + Store.dock-row2.length})";
+                                    focused: Store.home-section == 2 && Store.focus-idx == 900;
+                                    clicked => { Store.dispatch("open_other_apps", "", ""); }
+                                }
+                                GlassPillButton {
+                                    height: 28px;
+                                    radius: 14px;
+                                    label: "Switcher";
+                                    focused: Store.home-section == 2 && Store.focus-idx == 901;
+                                    clicked => { Store.dispatch("open_recents", "", ""); }
+                                }
+                            }
+                        }
+
+                        if Store.dock-row0.length > 0 : Rectangle {
+                            width: 100%;
+                            height: max(1, floor((Store.dock-row0.length + root.dock-cols - 1) / (root.dock-cols * 1.0))) * (root.dock-tile-h + 28px);
+                            for app[i] in Store.dock-row0 : AppTileCard {
+                                x: mod(i, root.dock-cols) * (root.dock-tile-w + 10px);
+                                y: floor(i / (root.dock-cols * 1.0)) * (root.dock-tile-h + 28px);
+                                item: app;
+                                card-width: root.dock-tile-w;
+                                card-height: root.dock-tile-h;
+                                focused: Store.home-section == 2 && Store.focus-idx == i;
+                                clicked => { Store.dispatch("launch_app", app.key, ""); }
+                            }
+                        }
+
+                        if Store.dock-rows >= 2 && Store.dock-row1.length > 0 : Rectangle {
+                            width: 100%;
+                            height: max(1, floor((Store.dock-row1.length + root.dock-cols - 1) / (root.dock-cols * 1.0))) * (root.dock-tile-h + 28px);
+                            for app[i] in Store.dock-row1 : AppTileCard {
+                                x: mod(i, root.dock-cols) * (root.dock-tile-w + 10px);
+                                y: floor(i / (root.dock-cols * 1.0)) * (root.dock-tile-h + 28px);
+                                item: app;
+                                card-width: root.dock-tile-w;
+                                card-height: root.dock-tile-h;
+                                focused: Store.home-section == 2 && Store.focus-idx == Store.dock-row0.length + i;
+                                clicked => { Store.dispatch("launch_app", app.key, ""); }
+                            }
+                        }
+
+                        if Store.dock-rows >= 3 && Store.dock-row2.length > 0 : Rectangle {
+                            width: 100%;
+                            height: max(1, floor((Store.dock-row2.length + root.dock-cols - 1) / (root.dock-cols * 1.0))) * (root.dock-tile-h + 28px);
+                            for app[i] in Store.dock-row2 : AppTileCard {
+                                x: mod(i, root.dock-cols) * (root.dock-tile-w + 10px);
+                                y: floor(i / (root.dock-cols * 1.0)) * (root.dock-tile-h + 28px);
+                                item: app;
+                                card-width: root.dock-tile-w;
+                                card-height: root.dock-tile-h;
+                                focused: Store.home-section == 2 && Store.focus-idx == Store.dock-row0.length + Store.dock-row1.length + i;
+                                clicked => { Store.dispatch("launch_app", app.key, ""); }
+                            }
+                        }
+                    }
+                }
+
+                // HOME DASHBOARD (11 WIDGETS IN CLEAN 3-COLUMN GRID)
+                if Store.dashboard-enabled && Store.widgets.length > 0 : VerticalLayout {
+                    spacing: 8px;
+                    Text {
+                        text: "HOME DASHBOARD · PRESS MENU ON CARD TO MOVE OR HIDE";
+                        font-family: Theme.font-regular;
+                        font-weight: 700;
+                        font-size: 10px;
+                        letter-spacing: 0.8px;
+                        color: #ffffffaa;
+                    }
+
+                    Rectangle {
+                        width: 100%;
+                        height: root.dash-rows * (root.dash-card-h + 12px);
+                        for w[i] in Store.widgets : LiquidGlassPanel {
+                            x: mod(i, 3) * (root.dash-card-w + 12px);
+                            y: floor(i / 3.0) * (root.dash-card-h + 12px);
+                            width: root.dash-card-w;
+                            height: root.dash-card-h;
+                            corner-radius: 16px;
+                            focused: Store.home-section == 3 && Store.focus-idx == i;
+
+                            TouchArea {
+                                clicked => { Store.dispatch("dash_open_detail", w.id, ""); }
+                            }
+
+                            VerticalLayout {
+                                padding: 12px;
+                                spacing: 3px;
+                                HorizontalLayout {
+                                    alignment: space-between;
+                                    Text {
+                                        text: w.header;
+                                        font-family: Theme.font-regular;
+                                        font-weight: 700;
+                                        font-size: 9.5px;
+                                        letter-spacing: 0.7px;
+                                        color: w.accent;
+                                    }
+                                    Text {
+                                        text: w.badge;
+                                        font-size: 9.5px;
+                                        font-weight: 600;
+                                        color: #ffffffaa;
+                                    }
+                                }
+                                Text {
+                                    text: w.title;
+                                    font-family: Theme.font-regular;
+                                    font-weight: 700;
+                                    font-size: 13px;
+                                    color: #ffffff;
+                                    overflow: elide;
+                                }
+                                if w.line1 != "" : Text {
+                                    text: w.line1;
+                                    font-size: 11px;
+                                    color: #ffffffcc;
+                                    overflow: elide;
+                                }
+                                if w.line2 != "" : Text {
+                                    text: w.line2;
+                                    font-size: 10px;
+                                    color: #ffffff90;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,297 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Store, SettingRowItem } from "theme.slint";
+import { LiquidGlassPanel, GlassPillButton } from "components.slint";
+
+export component SettingsModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #06070ce6;
+
+    // Blurred scene backdrop behind 2-Pane Settings
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Store.glass-backdrop;
+        image-fit: cover;
+        opacity: 0.55;
+    }
+
+    HorizontalLayout {
+        padding: 28px;
+        spacing: 22px;
+
+        // LEFT SIDEBAR (Apple tvOS 2-Pane Settings)
+        LiquidGlassPanel {
+            width: 248px;
+            corner-radius: 22px;
+            VerticalLayout {
+                padding: 16px;
+                spacing: 6px;
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: "Home Settings";
+                        font-family: Theme.font-display;
+                        font-weight: 700;
+                        font-size: 19px;
+                        color: #ffffff;
+                    }
+                    GlassPillButton {
+                        width: 58px;
+                        height: 28px;
+                        radius: 14px;
+                        label: "Done";
+                        clicked => { Store.dispatch("dismiss_modal", "", ""); }
+                    }
+                }
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 4px;
+                        for cat[i] in Store.settings-cats : Rectangle {
+                            height: 34px;
+                            border-radius: 10px;
+                            background: (!Store.settings-in-rows && Store.settings-cat-idx == i) ? #ffffffff
+                                      : (Store.settings-cat-idx == i) ? #ffffff28
+                                      : #00000000;
+                            TouchArea {
+                                clicked => { Store.dispatch("settings_select_cat", "\{i}", ""); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 12px;
+                                padding-right: 12px;
+                                Text {
+                                    text: cat;
+                                    font-family: Theme.font-regular;
+                                    font-weight: 600;
+                                    font-size: 13px;
+                                    vertical-alignment: center;
+                                    color: (!Store.settings-in-rows && Store.settings-cat-idx == i) ? #101218 : #ffffffdd;
+                                    overflow: elide;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // RIGHT SETTINGS PANE
+        LiquidGlassPanel {
+            horizontal-stretch: 1;
+            corner-radius: 22px;
+            VerticalLayout {
+                padding: 20px;
+                spacing: 10px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: Store.settings-cats[Store.settings-cat-idx];
+                        font-family: Theme.font-display;
+                        font-weight: 700;
+                        font-size: 20px;
+                        color: #ffffff;
+                    }
+                    if Store.settings-status-msg != "" : Text {
+                        text: Store.settings-status-msg;
+                        font-size: 11.5px;
+                        color: Theme.accent-blue;
+                        vertical-alignment: center;
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 6px;
+                        for row[i] in Store.settings-rows : Rectangle {
+                            height: row.subtitle == "" ? 44px : 56px;
+                            border-radius: 14px;
+                            background: (Store.settings-in-rows && Store.settings-row-idx == i) ? #ffffffff : #ffffff18;
+                            border-width: (Store.settings-in-rows && Store.settings-row-idx == i) ? 2px : 1px;
+                            border-color: (Store.settings-in-rows && Store.settings-row-idx == i) ? #ffffffff : #ffffff18;
+                            TouchArea {
+                                clicked => { Store.dispatch("settings_row_click", row.key, "\{i}"); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 16px;
+                                padding-right: 16px;
+                                spacing: 12px;
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 1px;
+                                    Text {
+                                        text: row.title;
+                                        font-family: Theme.font-regular;
+                                        font-weight: 600;
+                                        font-size: 13.5px;
+                                        color: (Store.settings-in-rows && Store.settings-row-idx == i) ? #101218 : #ffffff;
+                                        overflow: elide;
+                                    }
+                                    if row.subtitle != "" : Text {
+                                        text: row.subtitle;
+                                        font-size: 11px;
+                                        color: (Store.settings-in-rows && Store.settings-row-idx == i) ? #101218aa : #ffffff99;
+                                        overflow: elide;
+                                    }
+                                }
+                                Text {
+                                    text: row.value;
+                                    font-weight: 600;
+                                    font-size: 12.5px;
+                                    vertical-alignment: center;
+                                    color: (Store.settings-in-rows && Store.settings-row-idx == i) ? #2563eb : Theme.accent-blue;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component SetupWizardModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #06080f;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Store.glass-backdrop;
+        image-fit: cover;
+        opacity: 0.6;
+    }
+
+    LiquidGlassPanel {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 640px;
+        height: 410px;
+        corner-radius: 28px;
+
+        VerticalLayout {
+            padding: 30px;
+            spacing: 16px;
+            alignment: space-between;
+
+            VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "Step \{Store.setup-step + 1} of 5 · Welcome to FerroDeck";
+                    font-size: 12px;
+                    font-weight: 700;
+                    color: Theme.accent-blue;
+                }
+                Text {
+                    text: Store.setup-step == 0 ? "Apple tvOS-Style Home for Your TV"
+                        : Store.setup-step == 1 ? "Appearance & Big Glass Clock"
+                        : Store.setup-step == 2 ? "Accessibility & Button Mapper"
+                        : Store.setup-step == 3 ? "Default Home & ADB Setup"
+                        : "You're All Set!";
+                    font-family: Theme.font-display;
+                    font-weight: 700;
+                    font-size: 26px;
+                    color: #ffffff;
+                }
+                Text {
+                    text: Store.setup-step == 0 ? "Smooth GPU-accelerated Slint UI with Night Scenes, 11 Live Widgets, Voice Assistant, and iOS-style Inline Control Center."
+                        : Store.setup-step == 1 ? "Choose Night Scenes depth wallpapers or Classic grid mode, and pick Duo, Rounded, or Tall glass clock."
+                        : Store.setup-step == 2 ? "Enable FerroDeck Services in Accessibility to remap remote buttons (1x/2x/3x taps), fix Home & Volume keys, and boost RAM."
+                        : Store.setup-step == 3 ? "Set FerroDeck as your default launcher or pair Wireless ADB (Android 11+) / CleanYourTv debloater."
+                        : "Press Finish to launch into your FerroDeck home screen. You can revisit Settings anytime from Control Center.";
+                    font-size: 13.5px;
+                    color: #ffffffcc;
+                    wrap: word-wrap;
+                }
+            }
+
+            if Store.setup-step == 1 : HorizontalLayout {
+                spacing: 10px;
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    label: "Night Scenes";
+                    active: Store.look-mode == "scenes";
+                    clicked => { Store.dispatch("settings_action", "look_mode", "scenes"); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    label: "Classic Grid";
+                    active: Store.look-mode == "classic";
+                    clicked => { Store.dispatch("settings_action", "look_mode", "classic"); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    label: "Clock: " + Store.clock-style;
+                    clicked => { Store.dispatch("settings_action", "clock_style", Store.clock-style == "duo" ? "rounded" : (Store.clock-style == "rounded" ? "tall" : "duo")); }
+                }
+            }
+
+            if Store.setup-step == 2 : HorizontalLayout {
+                spacing: 10px;
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    label: "Open Accessibility Settings";
+                    active: true;
+                    clicked => { Store.dispatch("settings_action", "open_acc", ""); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    label: "Toggle Home Button Fix";
+                    clicked => { Store.dispatch("settings_action", "bm_home_fix", ""); }
+                }
+            }
+
+            if Store.setup-step == 3 : HorizontalLayout {
+                spacing: 10px;
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    label: "Set Default Home";
+                    active: true;
+                    clicked => { Store.dispatch("settings_action", "set_default_home", ""); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    label: "Pair ADB Wi-Fi";
+                    clicked => { Store.dispatch("settings_action", "adb_pair_wifi", ""); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    label: "CleanYourTv";
+                    clicked => { Store.dispatch("settings_action", "cyt_debloat", ""); }
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                GlassPillButton {
+                    width: 112px;
+                    label: Store.setup-step > 0 ? "← Back" : "Skip Setup";
+                    clicked => {
+                        if (Store.setup-step > 0) {
+                            Store.setup-step = Store.setup-step - 1;
+                        } else {
+                            Store.dispatch("setup_complete", "", "");
+                        }
+                    }
+                }
+                GlassPillButton {
+                    width: 142px;
+                    label: Store.setup-step < 4 ? "Continue →" : "Finish & Launch";
+                    active: true;
+                    focused: true;
+                    clicked => {
+                        if (Store.setup-step < 4) {
+                            Store.setup-step = Store.setup-step + 1;
+                        } else {
+                            Store.dispatch("setup_complete", "", "");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

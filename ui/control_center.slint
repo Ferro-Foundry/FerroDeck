@@ -1,0 +1,637 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Store, WifiNetItem, BtDeviceItem } from "theme.slint";
+import { LiquidGlassPanel, GlassPillButton } from "components.slint";
+
+component CcTile inherits Rectangle {
+    in property <string> icon: "";
+    in property <string> title: "";
+    in property <string> subtitle: "";
+    in property <bool> focused: false;
+    in property <bool> active: false;
+    in property <color> active-color: Theme.accent-blue;
+    callback clicked();
+
+    height: 66px;
+    clip: true;
+    border-radius: 18px;
+    background: root.focused ? #ffffffff
+              : root.active ? root.active-color.with-alpha(0.32)
+              : #ffffff22;
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused ? #ffffffff : (root.active ? root.active-color : #ffffff2c);
+
+    animate background { duration: 130ms; easing: ease-out; }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 11px;
+        alignment: start;
+
+        Rectangle {
+            width: 38px;
+            height: 38px;
+            border-radius: 19px;
+            background: root.focused ? #00000018
+                      : root.active ? root.active-color
+                      : #ffffff26;
+
+            Text {
+                text: root.icon;
+                font-size: 17px;
+                color: root.focused ? #101218 : #ffffff;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            horizontal-stretch: 1;
+
+            Text {
+                text: root.title;
+                font-family: Theme.font-regular;
+                font-weight: 600;
+                font-size: 13.5px;
+                color: root.focused ? #101218 : #ffffff;
+                overflow: elide;
+            }
+            Text {
+                text: root.subtitle;
+                font-family: Theme.font-regular;
+                font-size: 11px;
+                color: root.focused ? #101218aa : #ffffffb4;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+component CcSquircle inherits Rectangle {
+    in property <string> icon: "";
+    in property <string> label: "";
+    in property <bool> focused: false;
+    callback clicked();
+
+    height: 64px;
+    clip: true;
+    border-radius: 18px;
+    background: root.focused ? #ffffffff : #ffffff20;
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused ? #ffffffff : #ffffff2c;
+
+    TouchArea { clicked => { root.clicked(); } }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 3px;
+        Text {
+            text: root.icon;
+            font-size: 19px;
+            horizontal-alignment: center;
+            color: root.focused ? #101218 : #ffffff;
+        }
+        Text {
+            text: root.label;
+            font-family: Theme.font-regular;
+            font-weight: 600;
+            font-size: 10.5px;
+            horizontal-alignment: center;
+            color: root.focused ? #101218 : #ffffffd8;
+            overflow: elide;
+        }
+    }
+}
+
+export component ControlCenterOverlay inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #04060a88;
+
+    TouchArea {
+        clicked => { Store.dispatch("cc_dismiss", "", ""); }
+    }
+
+    LiquidGlassPanel {
+        x: parent.width - self.width - 24px;
+        y: 20px;
+        width: 396px;
+        height: parent.height - 40px;
+        corner-radius: 24px;
+
+        TouchArea { /* absorb taps inside drawer */ }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            // Header bar with inline Profile badge, Voice button & Close
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: space-between;
+
+                Text {
+                    text: Store.cc-view == "wifi" ? "Wi-Fi"
+                        : Store.cc-view == "bluetooth" ? "Bluetooth"
+                        : Store.cc-view == "audio" ? "Audio & Volume"
+                        : "Control Center";
+                    font-family: Theme.font-display;
+                    font-weight: 700;
+                    font-size: 20px;
+                    color: #ffffff;
+                    vertical-alignment: center;
+                }
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    if Store.cc-view != "grid" : GlassPillButton {
+                        width: 78px;
+                        height: 34px;
+                        radius: 17px;
+                        label: "‹ Back";
+                        clicked => {
+                            Store.cc-view = "grid";
+                            Store.cc-wifi-pwd-ssid = "";
+                            Store.cc-focus-idx = 0;
+                        }
+                    }
+                    GlassPillButton {
+                        width: 42px;
+                        height: 34px;
+                        radius: 17px;
+                        label: "🎙";
+                        active: true;
+                        clicked => { Store.dispatch("open_voice", "", ""); }
+                    }
+                    GlassPillButton {
+                        width: 36px;
+                        height: 34px;
+                        radius: 17px;
+                        label: "✕";
+                        clicked => { Store.dispatch("cc_dismiss", "", ""); }
+                    }
+                }
+            }
+
+            if Store.cc-notice != "" : Rectangle {
+                height: 28px;
+                border-radius: 10px;
+                background: #38bdf833;
+                Text {
+                    text: Store.cc-notice;
+                    font-family: Theme.font-regular;
+                    font-size: 11.5px;
+                    color: #e0f2fe;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+
+            // VIEW 1: MAIN 2x4 GRID + 4 SQUIRCLES + WEATHER BAR
+            if Store.cc-view == "grid" : VerticalLayout {
+                spacing: 10px;
+                vertical-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    CcTile {
+                        horizontal-stretch: 1;
+                        icon: Store.has-ethernet ? "🖧" : "📶";
+                        title: "Wi-Fi";
+                        subtitle: Store.cc-wifi-status;
+                        active: Store.cc-wifi-enabled;
+                        focused: Store.cc-focus-idx == 0;
+                        clicked => {
+                            Store.cc-view = "wifi";
+                            Store.cc-focus-idx = 0;
+                            Store.dispatch("cc_wifi_scan", "", "");
+                        }
+                    }
+                    CcTile {
+                        horizontal-stretch: 1;
+                        icon: "ᛒ";
+                        title: "Bluetooth";
+                        subtitle: Store.cc-bt-status;
+                        active: Store.cc-bt-enabled;
+                        focused: Store.cc-focus-idx == 1;
+                        clicked => {
+                            Store.cc-view = "bluetooth";
+                            Store.cc-focus-idx = 0;
+                            Store.dispatch("cc_bt_scan", "", "");
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    CcTile {
+                        horizontal-stretch: 1;
+                        icon: "⚡";
+                        title: "Memory";
+                        subtitle: Store.cc-mem-text;
+                        active-color: Theme.accent-green;
+                        focused: Store.cc-focus-idx == 2;
+                        clicked => { Store.dispatch("cc_clean_ram", "", ""); }
+                    }
+                    CcTile {
+                        horizontal-stretch: 1;
+                        icon: "🌙";
+                        title: "Do Not Disturb";
+                        subtitle: Store.cc-dnd-on ? "On" : "Off";
+                        active: Store.cc-dnd-on;
+                        active-color: #a855f7;
+                        focused: Store.cc-focus-idx == 3;
+                        clicked => { Store.dispatch("cc_dnd_toggle", "", ""); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    CcTile {
+                        horizontal-stretch: 1;
+                        icon: Store.cc-vol-muted ? "🔇" : "🔊";
+                        title: "Audio";
+                        subtitle: Store.cc-vol-muted ? "Muted" : "\{Store.cc-vol-val}/\{Store.cc-vol-max} · \{Store.cc-audio-output}";
+                        active: !Store.cc-vol-muted;
+                        focused: Store.cc-focus-idx == 4;
+                        clicked => {
+                            Store.cc-view = "audio";
+                            Store.cc-focus-idx = 0;
+                        }
+                    }
+                    CcTile {
+                        horizontal-stretch: 1;
+                        icon: "⏱";
+                        title: "Sleep Timer";
+                        subtitle: Store.cc-sleep-text;
+                        active: Store.cc-sleep-text != "Off";
+                        active-color: Theme.accent-amber;
+                        focused: Store.cc-focus-idx == 5;
+                        clicked => { Store.dispatch("cc_sleep_cycle", "", ""); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    CcTile {
+                        horizontal-stretch: 1;
+                        icon: "🖼";
+                        title: "Ambient Mode";
+                        subtitle: Store.cc-caffeine-on ? "Caffeine Active" : "Scenes Clock";
+                        active: Store.cc-caffeine-on;
+                        focused: Store.cc-focus-idx == 6;
+                        clicked => { Store.dispatch("cc_ambient", "", ""); }
+                    }
+                    CcTile {
+                        horizontal-stretch: 1;
+                        icon: "⏻";
+                        title: "Power Off";
+                        subtitle: "Sleep TV Screen";
+                        active-color: Theme.accent-rose;
+                        focused: Store.cc-focus-idx == 7;
+                        clicked => { Store.dispatch("cc_power_off", "", ""); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    CcSquircle {
+                        horizontal-stretch: 1;
+                        icon: "📺";
+                        label: "Inputs";
+                        focused: Store.cc-focus-idx == 8;
+                        clicked => { Store.dispatch("open_inputs", "", ""); }
+                    }
+                    CcSquircle {
+                        horizontal-stretch: 1;
+                        icon: "🎮";
+                        label: "Buttons";
+                        focused: Store.cc-focus-idx == 9;
+                        clicked => { Store.dispatch("open_settings", "button_mapper", ""); }
+                    }
+                    CcSquircle {
+                        horizontal-stretch: 1;
+                        icon: "⚙";
+                        label: "Settings";
+                        focused: Store.cc-focus-idx == 10;
+                        clicked => { Store.dispatch("open_settings", "", ""); }
+                    }
+                    CcSquircle {
+                        horizontal-stretch: 1;
+                        icon: "🔍";
+                        label: "Search";
+                        focused: Store.cc-focus-idx == 11;
+                        clicked => { Store.dispatch("open_search", "", ""); }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    GlassPillButton {
+                        horizontal-stretch: 1;
+                        label: "\{Store.weather-temp}  \{Store.weather-city}";
+                        sublabel: Store.weather-desc;
+                        focused: Store.cc-focus-idx == 12;
+                        clicked => { Store.dispatch("open_weather", "", ""); }
+                    }
+                    GlassPillButton {
+                        width: 112px;
+                        label: Store.cc-transparent ? "Clear Glass" : "Frosted Glass";
+                        sublabel: "Style";
+                        focused: Store.cc-focus-idx == 13;
+                        clicked => { Store.dispatch("cc_style_toggle", "", ""); }
+                    }
+                }
+            }
+
+            // VIEW 2: iOS INLINE WI-FI CONNECT PANEL
+            if Store.cc-view == "wifi" : VerticalLayout {
+                spacing: 10px;
+                vertical-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    GlassPillButton {
+                        horizontal-stretch: 1;
+                        label: Store.cc-wifi-enabled ? "Wi-Fi: ON" : "Wi-Fi: OFF";
+                        active: Store.cc-wifi-enabled;
+                        focused: Store.cc-focus-idx == 0;
+                        clicked => { Store.dispatch("cc_wifi_toggle", "", ""); }
+                    }
+                    GlassPillButton {
+                        width: 110px;
+                        label: "↻ Scan";
+                        focused: Store.cc-focus-idx == 1;
+                        clicked => { Store.dispatch("cc_wifi_scan", "", ""); }
+                    }
+                }
+
+                if Store.cc-wifi-pwd-ssid != "" : Rectangle {
+                    height: 92px;
+                    border-radius: 16px;
+                    background: #1e293bd0;
+                    border-width: 1px;
+                    border-color: Theme.accent-blue;
+                    VerticalLayout {
+                        padding: 10px;
+                        spacing: 8px;
+                        Text {
+                            text: "Password for " + Store.cc-wifi-pwd-ssid;
+                            font-family: Theme.font-regular;
+                            font-weight: 600;
+                            font-size: 12.5px;
+                            color: #ffffff;
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            GlassPillButton {
+                                horizontal-stretch: 1;
+                                height: 36px;
+                                label: Store.cc-wifi-pwd-input == "" ? "Enter Password (Keyboard)…" : "••••••••  Ready";
+                                focused: Store.cc-focus-idx == 2;
+                                clicked => {
+                                    Store.dispatch("prompt_text", "wifi_pwd", "Password for \{Store.cc-wifi-pwd-ssid}||1");
+                                }
+                            }
+                            GlassPillButton {
+                                width: 92px;
+                                height: 36px;
+                                label: "Connect";
+                                active: true;
+                                clicked => {
+                                    Store.dispatch("cc_wifi_connect", Store.cc-wifi-pwd-ssid, "1|" + Store.cc-wifi-pwd-input);
+                                    Store.cc-wifi-pwd-ssid = "";
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 6px;
+                        for net[i] in Store.cc-wifi-nets : Rectangle {
+                            height: 48px;
+                            border-radius: 14px;
+                            background: (Store.cc-focus-idx == i + 3) ? #ffffffff
+                                      : net.connected ? #34d39936
+                                      : #ffffff1c;
+                            border-width: (Store.cc-focus-idx == i + 3) ? 2px : 1px;
+                            border-color: (Store.cc-focus-idx == i + 3) ? #ffffffff : #ffffff22;
+                            TouchArea {
+                                clicked => {
+                                    if (net.connected || !net.secured || net.saved) {
+                                        Store.dispatch("cc_wifi_connect", net.ssid, (net.secured ? "1|" : "0|"));
+                                    } else {
+                                        Store.cc-wifi-pwd-ssid = net.ssid;
+                                        Store.cc-wifi-pwd-input = "";
+                                        Store.dispatch("prompt_text", "wifi_pwd", "Password for \{net.ssid}||1");
+                                    }
+                                }
+                            }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 10px;
+                                Text {
+                                    text: net.connected ? "✓" : (net.secured ? "🔒" : "○");
+                                    font-size: 14px;
+                                    vertical-alignment: center;
+                                    color: (Store.cc-focus-idx == i + 3) ? #101218 : (net.connected ? Theme.accent-green : #ffffff);
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text {
+                                        text: net.ssid;
+                                        font-family: Theme.font-regular;
+                                        font-weight: 600;
+                                        font-size: 13.5px;
+                                        color: (Store.cc-focus-idx == i + 3) ? #101218 : #ffffff;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: net.connected ? "Connected" : (net.saved ? "Saved · \{net.security}" : net.security);
+                                        font-size: 10.5px;
+                                        color: (Store.cc-focus-idx == i + 3) ? #101218aa : #ffffff99;
+                                    }
+                                }
+                                Text {
+                                    text: net.bars >= 4 ? "▂▄▆█" : net.bars == 3 ? "▂▄▆_" : net.bars == 2 ? "▂▄__" : "▂___";
+                                    font-size: 11px;
+                                    vertical-alignment: center;
+                                    color: (Store.cc-focus-idx == i + 3) ? #101218 : #ffffffbb;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                GlassPillButton {
+                    height: 36px;
+                    label: "System Wi-Fi Settings ›";
+                    focused: Store.cc-focus-idx == 99;
+                    clicked => { Store.dispatch("cc_wifi_system", "", ""); }
+                }
+            }
+
+            // VIEW 3: iOS INLINE BLUETOOTH PAIR & CONNECT PANEL
+            if Store.cc-view == "bluetooth" : VerticalLayout {
+                spacing: 10px;
+                vertical-stretch: 1;
+
+                HorizontalLayout {
+                    spacing: 8px;
+                    GlassPillButton {
+                        horizontal-stretch: 1;
+                        label: Store.cc-bt-enabled ? "Bluetooth: ON" : "Bluetooth: OFF";
+                        active: Store.cc-bt-enabled;
+                        focused: Store.cc-focus-idx == 0;
+                        clicked => { Store.dispatch("cc_bt_toggle", "", ""); }
+                    }
+                    GlassPillButton {
+                        width: 118px;
+                        label: Store.cc-bt-discovering ? "Scanning…" : "↻ Scan";
+                        focused: Store.cc-focus-idx == 1;
+                        clicked => { Store.dispatch("cc_bt_scan", "", ""); }
+                    }
+                }
+
+                ScrollView {
+                    vertical-stretch: 1;
+                    VerticalLayout {
+                        spacing: 6px;
+                        for dev[i] in Store.cc-bt-devices : Rectangle {
+                            height: 50px;
+                            border-radius: 14px;
+                            background: (Store.cc-focus-idx == i + 2) ? #ffffffff
+                                      : dev.connected ? #38bdf836
+                                      : #ffffff1c;
+                            border-width: (Store.cc-focus-idx == i + 2) ? 2px : 1px;
+                            border-color: (Store.cc-focus-idx == i + 2) ? #ffffffff : #ffffff22;
+                            TouchArea {
+                                clicked => { Store.dispatch("cc_bt_connect", dev.address, ""); }
+                            }
+                            HorizontalLayout {
+                                padding-left: 14px;
+                                padding-right: 14px;
+                                spacing: 10px;
+                                Text {
+                                    text: dev.kind == "audio" ? "🎧" : (dev.kind == "remote" ? "🎮" : "📱");
+                                    font-size: 16px;
+                                    vertical-alignment: center;
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    Text {
+                                        text: dev.name;
+                                        font-family: Theme.font-regular;
+                                        font-weight: 600;
+                                        font-size: 13.5px;
+                                        color: (Store.cc-focus-idx == i + 2) ? #101218 : #ffffff;
+                                        overflow: elide;
+                                    }
+                                    Text {
+                                        text: dev.status;
+                                        font-size: 10.5px;
+                                        color: (Store.cc-focus-idx == i + 2) ? #101218aa : (dev.connected ? Theme.accent-blue : #ffffff99);
+                                    }
+                                }
+                                Text {
+                                    text: dev.connected ? "Disconnect" : (dev.paired ? "Connect" : "Pair");
+                                    font-size: 11px;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    color: (Store.cc-focus-idx == i + 2) ? #101218 : #ffffffbb;
+                                }
+                            }
+                        }
+                    }
+                }
+
+                GlassPillButton {
+                    height: 36px;
+                    label: "System Bluetooth Settings ›";
+                    focused: Store.cc-focus-idx == 99;
+                    clicked => { Store.dispatch("cc_bt_system", "", ""); }
+                }
+            }
+
+            // VIEW 4: iOS INLINE AUDIO VOLUME & OUTPUT PANEL
+            if Store.cc-view == "audio" : VerticalLayout {
+                spacing: 14px;
+                vertical-stretch: 1;
+
+                LiquidGlassPanel {
+                    height: 82px;
+                    corner-radius: 18px;
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 8px;
+                        Text {
+                            text: "Active Output: " + Store.cc-audio-output;
+                            font-family: Theme.font-regular;
+                            font-weight: 600;
+                            font-size: 13.5px;
+                            color: #ffffff;
+                        }
+                        Rectangle {
+                            height: 12px;
+                            border-radius: 6px;
+                            background: #ffffff28;
+                            Rectangle {
+                                x: 0;
+                                y: 0;
+                                height: 100%;
+                                width: parent.width * ((Store.cc-vol-val * 1.0) / max(1.0, Store.cc-vol-max * 1.0));
+                                border-radius: 6px;
+                                background: Store.cc-vol-muted ? Theme.accent-rose : Theme.accent-blue;
+                                animate width { duration: 100ms; }
+                            }
+                        }
+                    }
+                }
+
+                HorizontalLayout {
+                    spacing: 10px;
+                    GlassPillButton {
+                        horizontal-stretch: 1;
+                        label: "🔉  Vol -";
+                        focused: Store.cc-focus-idx == 0;
+                        clicked => { Store.dispatch("cc_vol_set", "\{Store.cc-vol-val - 1}", ""); }
+                    }
+                    GlassPillButton {
+                        horizontal-stretch: 1;
+                        label: Store.cc-vol-muted ? "Unmute" : "Mute";
+                        active: Store.cc-vol-muted;
+                        accent: Theme.accent-rose;
+                        focused: Store.cc-focus-idx == 1;
+                        clicked => { Store.dispatch("cc_vol_mute", "", ""); }
+                    }
+                    GlassPillButton {
+                        horizontal-stretch: 1;
+                        label: "🔊  Vol +";
+                        focused: Store.cc-focus-idx == 2;
+                        clicked => { Store.dispatch("cc_vol_set", "\{Store.cc-vol-val + 1}", ""); }
+                    }
+                }
+
+                GlassPillButton {
+                    height: 38px;
+                    label: "System Sound Settings ›";
+                    focused: Store.cc-focus-idx == 3;
+                    clicked => { Store.dispatch("cc_sound_system", "", ""); }
+                }
+            }
+        }
+    }
+}

@@ -2,32 +2,41 @@ package com.eadxmz.ferrodeck;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.Instrumentation;
 import android.app.SearchManager;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.pm.ServiceInfo;
 import android.graphics.Color;
 import android.graphics.PixelFormat;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioAttributes;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
+import android.provider.Settings;
 import android.speech.RecognitionListener;
+import android.speech.RecognitionService;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.speech.tts.TextToSpeech;
-import android.speech.tts.Voice;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
-import android.view.ViewGroup;
+import android.view.KeyEvent;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -39,641 +48,787 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
-import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * Low-footprint on-demand Voice Assistant for FerroDeck.
- * - Zero background CPU/RAM: SpeechRecognizer & TextToSpeech are created strictly on button press
- *   and destroyed immediately after finishing.
- * - Resolves custom renamed apps (e.g., TizenTube renamed to "YouTube" opens on "open youtube").
- * - Context-aware in-app search: when inside YouTube, TizenTube, SmartTube, Koji TV Browser,
- *   or any app, saying "MrBeast" immediately searches "MrBeast" inside that app.
- * - Silent for actions; speaks with a natural neural/enhanced voice only when asked a question
- *   like "what is 15x2" or "who is the president of India".
+ * Fixed & expanded Jio STB / Android TV Voice Assistant for FerroDeck:
+ * - Resolves explicit RecognitionService via &lt;queries&gt; + Activity context (fixes ERROR_CLIENT on TV ROMs)
+ * - Automatic RecognizerIntent Activity fallback (VoiceCaptureActivity) for stripped Jio STB firmwares
+ * - Handles RECORD_AUDIO permission request + auto-retry callback in MainActivity
+ * - Warms Bluetooth SCO / remote microphone audio before starting capture
+ * - Executes rich TV/launcher/control-center/search commands + Web Q&A (DuckDuckGo + Wikipedia) + Math + Neural TTS
  */
 public final class VoiceAssistant {
+    private static final String TAG = "FerroVoice";
+    public static final int REQ_AUDIO_PERM = 7702;
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static SpeechRecognizer activeRecognizer;
-    private static TextToSpeech activeTts;
-    private static WindowManager overlayWm;
-    private static LinearLayout overlayPill;
-    private static TextView overlayTitle;
-    private static TextView overlaySub;
-    private static boolean isListening = false;
+    private static final ExecutorService EXEC = Executors.newCachedThreadPool();
 
-    private static final Runnable AUTO_HIDE_HUD = VoiceAssistant::hideHud;
-    private static final Runnable LISTEN_WATCHDOG = () -> {
+    private static SpeechRecognizer recognizer;
+    private static TextToSpeech tts;
+    private static boolean ttsReady = false;
+    private static volatile boolean isListening = false;
+    private static volatile boolean pendingStartAfterPerm = false;
+    private static volatile boolean triedInlineOnce = false;
+    private static long lastEndMs = 0L;
+    private static boolean scoStarted = false;
+
+    // Optional WindowManager HUD only when triggered from outside FerroDeck over another app
+    private static WindowManager wm;
+    private static LinearLayout hudRoot;
+    private static TextView hudTitleView;
+    private static TextView hudBodyView;
+    private static final Runnable HIDE_HUD_RUNNABLE = VoiceAssistant::hideHud;
+    private static final Runnable TIMEOUT_RUNNABLE = () -> {
         if (isListening) {
-            stopListening();
+            isListening = false;
+            updateHudState(false, "Didn't catch that", "Hold Mic or Search key and try again.");
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 2200);
         }
     };
 
     private VoiceAssistant() { }
 
-    public static boolean isActive() {
-        return isListening || overlayPill != null;
+    public static boolean isPendingStartAfterPerm() {
+        return pendingStartAfterPerm;
+    }
+
+    public static void clearPendingStart() {
+        pendingStartAfterPerm = false;
+    }
+
+    private static Context uiContext(Context raw) {
+        if (MainActivity.activeInstance != null && !MainActivity.activeInstance.isFinishing()) {
+            return MainActivity.activeInstance;
+        }
+        return raw != null ? raw.getApplicationContext() : null;
+    }
+
+    public static void initTts(Context rawCtx) {
+        final Context ctx = rawCtx.getApplicationContext();
+        if (tts != null) return;
+        MAIN.post(() -> {
+            if (tts != null) return;
+            try {
+                tts = new TextToSpeech(ctx, status -> {
+                    if (status == TextToSpeech.SUCCESS) {
+                        try {
+                            Locale loc = I18n.locale(ctx);
+                            int res = tts.setLanguage(loc);
+                            if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                                tts.setLanguage(Locale.US);
+                            }
+                            tts.setSpeechRate(1.02f);
+                            tts.setPitch(1.0f);
+                            if (Build.VERSION.SDK_INT >= 21) {
+                                tts.setAudioAttributes(new AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_ASSISTANT)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                        .build());
+                            }
+                            ttsReady = true;
+                        } catch (Throwable ignored) { }
+                    }
+                });
+            } catch (Throwable t) {
+                Log.w(TAG, "TTS init skipped: " + t.getMessage());
+            }
+        });
+    }
+
+    public static void speak(Context ctx, String text) {
+        if (text == null || text.trim().isEmpty()) return;
+        String clean = text.replaceAll("\\s+", " ").trim();
+        if (clean.length() > 360) clean = clean.substring(0, 357) + "...";
+        if (tts == null) {
+            initTts(ctx);
+            final String delayedText = clean;
+            MAIN.postDelayed(() -> {
+                if (tts != null && ttsReady) {
+                    try {
+                        Bundle params = new Bundle();
+                        params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
+                        tts.speak(delayedText, TextToSpeech.QUEUE_FLUSH, params, "ferro_tts");
+                    } catch (Throwable ignored) { }
+                }
+            }, 600);
+            return;
+        }
+        if (!ttsReady) return;
+        try {
+            Bundle params = new Bundle();
+            params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
+            tts.speak(clean, TextToSpeech.QUEUE_FLUSH, params, "ferro_tts");
+        } catch (Throwable ignored) { }
     }
 
     public static void stopListening() {
         MAIN.post(() -> {
+            MAIN.removeCallbacks(TIMEOUT_RUNNABLE);
+            stopBluetoothMicSco(MainActivity.activeInstance);
+            if (recognizer != null) {
+                try { recognizer.cancel(); } catch (Throwable ignored) { }
+                try { recognizer.destroy(); } catch (Throwable ignored) { }
+                recognizer = null;
+            }
             isListening = false;
-            MAIN.removeCallbacks(LISTEN_WATCHDOG);
-            stopAndDestroyRecognizer();
-            try {
-                if (activeTts != null) {
-                    activeTts.stop();
-                    activeTts.shutdown();
-                    activeTts = null;
-                }
-            } catch (Throwable ignored) { }
-            hideHud();
+            lastEndMs = SystemClock.uptimeMillis();
         });
     }
 
-    public static void startListening(final Context rawCtx) {
-        if (rawCtx == null) return;
-        final Context ctx = rawCtx.getApplicationContext();
+    public static void startListening(Context rawCtx) {
+        final Context ctx = uiContext(rawCtx);
+        if (ctx == null) return;
+        MAIN.post(() -> startListeningOnMain(ctx, false));
+    }
 
-        MAIN.post(() -> {
-            if (isListening) {
-                stopListening();
-                return;
+    private static void startListeningOnMain(final Context ctx, final boolean preferFallbackActivity) {
+        long now = SystemClock.uptimeMillis();
+        if (now - lastEndMs < 220) return;
+
+        if (isListening) {
+            stopListening();
+            hideHud();
+            return;
+        }
+
+        initTts(ctx);
+        if (tts != null && ttsReady) {
+            try { tts.stop(); } catch (Throwable ignored) { }
+        }
+
+        // Check RECORD_AUDIO permission and request automatically if missing
+        if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            pendingStartAfterPerm = true;
+            Activity act = (ctx instanceof Activity) ? (Activity) ctx : MainActivity.activeInstance;
+            if (act != null && !act.isFinishing()) {
+                updateHudState(true, "Microphone Permission", "Allow microphone access on the prompt...");
+                act.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, REQ_AUDIO_PERM);
+            } else {
+                updateHudState(true, "Microphone Required", "Opening FerroDeck to grant microphone permission...");
+                Intent i = new Intent(ctx, MainActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                        .putExtra("request_voice_perm", true);
+                try { ctx.startActivity(i); } catch (Throwable ignored) { }
+                MAIN.postDelayed(HIDE_HUD_RUNNABLE, 3500);
             }
+            return;
+        }
+        pendingStartAfterPerm = false;
 
-            if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                Activity act = MainActivity.activeInstance;
-                if (act != null) {
-                    act.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 4401);
-                    showHud(ctx, "Microphone Permission", "Allow microphone access, then press Voice button again.", 4500L);
-                } else {
-                    Intent i = new Intent(ctx, MainActivity.class)
-                            .putExtra("request_mic_perm", true)
-                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                    ctx.startActivity(i);
-                }
-                return;
+        // Warm Bluetooth SCO if connected headset/remote uses SCO voice channel
+        startBluetoothMicSco(ctx);
+
+        ComponentName serviceComp = resolveRecognitionService(ctx);
+        boolean inlineAvailable = !preferFallbackActivity && isInlineRecognitionSupported(ctx, serviceComp);
+
+        if (!inlineAvailable) {
+            Log.i(TAG, "Using RecognizerIntent Activity fallback (inlineAvailable=false, service=" + serviceComp + ")");
+            launchFallbackActivity(ctx);
+            return;
+        }
+
+        if (recognizer != null) {
+            try { recognizer.destroy(); } catch (Throwable ignored) { }
+            recognizer = null;
+        }
+
+        try {
+            recognizer = serviceComp != null
+                    ? SpeechRecognizer.createSpeechRecognizer(ctx, serviceComp)
+                    : SpeechRecognizer.createSpeechRecognizer(ctx);
+        } catch (Throwable t) {
+            Log.w(TAG, "createSpeechRecognizer failed: " + t.getMessage());
+            recognizer = null;
+        }
+
+        if (recognizer == null) {
+            launchFallbackActivity(ctx);
+            return;
+        }
+
+        triedInlineOnce = true;
+        recognizer.setRecognitionListener(new RecognitionListener() {
+            @Override public void onReadyForSpeech(Bundle params) {
+                isListening = true;
+                updateHudState(true, "Listening...", "Ask a question, search a movie, or open an app");
             }
-
-            if (!SpeechRecognizer.isRecognitionAvailable(ctx)) {
-                showHud(ctx, "Voice Assistant", "No speech recognition service installed on this device.", 3500L);
-                return;
+            @Override public void onBeginningOfSpeech() {
+                MAIN.removeCallbacks(TIMEOUT_RUNNABLE);
+                MAIN.postDelayed(TIMEOUT_RUNNABLE, 12000);
             }
-
-            stopAndDestroyRecognizer();
-            isListening = true;
-            MAIN.removeCallbacks(LISTEN_WATCHDOG);
-            MAIN.postDelayed(LISTEN_WATCHDOG, 10000L);
-            showHud(ctx, "Listening…", "Say \"Open YouTube\", search a video, or ask a question", 0L);
-
-            try {
-                activeRecognizer = SpeechRecognizer.createSpeechRecognizer(ctx);
-                activeRecognizer.setRecognitionListener(new RecognitionListener() {
-                    @Override public void onReadyForSpeech(Bundle params) {
-                        updateHud("Listening…", "Speak your command…");
-                    }
-                    @Override public void onBeginningOfSpeech() {
-                        updateHud("Listening…", "Hearing you…");
-                    }
-                    @Override public void onRmsChanged(float rmsdB) { }
-                    @Override public void onBufferReceived(byte[] buffer) { }
-                    @Override public void onEndOfSpeech() {
-                        updateHud("Thinking…", "Processing command…");
-                    }
-                    @Override
-                    public void onError(int error) {
-                        isListening = false;
-                        stopAndDestroyRecognizer();
-                        MainActivity.nativeSetVoiceHud(false, "", "");
-                        showHud(ctx, "Voice Assistant", "Didn't catch that — press the button to try again.", 2400L);
-                    }
-                    @Override
-                    public void onResults(Bundle results) {
-                        isListening = false;
-                        ArrayList<String> matches = results != null
-                                ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                : null;
-                        stopAndDestroyRecognizer();
-                        MainActivity.nativeSetVoiceHud(false, "", "");
-                        String spoken = (matches != null && !matches.isEmpty()) ? matches.get(0) : "";
-                        if (spoken.isEmpty()) {
-                            hideHud();
-                        } else {
-                            handleSpokenCommand(ctx, spoken);
-                        }
-                    }
-                    @Override
-                    public void onPartialResults(Bundle partialResults) {
-                        ArrayList<String> partial = partialResults != null
-                                ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                                : null;
-                        if (partial != null && !partial.isEmpty() && !partial.get(0).isEmpty()) {
-                            updateHud("Listening…", "“" + partial.get(0) + "”");
-                            MainActivity.nativeSetVoiceHud(true, "Listening…", partial.get(0));
-                        }
-                    }
-                    @Override public void onEvent(int eventType, Bundle params) { }
-                });
-
-                Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
-                intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
-                intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-                intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
-                intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.getPackageName());
-                activeRecognizer.startListening(intent);
-            } catch (Throwable t) {
+            @Override public void onRmsChanged(float rmsdB) {
+                MainActivity.nativeSetVoiceLevel(Math.max(0f, Math.min(1f, (rmsdB + 2f) / 12f)));
+            }
+            @Override public void onBufferReceived(byte[] buffer) { }
+            @Override public void onEndOfSpeech() {
+                updateHudState(true, "Processing...", "");
+            }
+            @Override public void onError(int error) {
                 isListening = false;
-                stopAndDestroyRecognizer();
-                MainActivity.nativeSetVoiceHud(false, "", "");
-                showHud(ctx, "Voice Assistant", "Unable to start microphone.", 2500L);
+                lastEndMs = SystemClock.uptimeMillis();
+                stopBluetoothMicSco(ctx);
+                MAIN.removeCallbacks(TIMEOUT_RUNNABLE);
+                if (recognizer != null) {
+                    try { recognizer.destroy(); } catch (Throwable ignored) { }
+                    recognizer = null;
+                }
+                if (error == SpeechRecognizer.ERROR_CLIENT
+                        || error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS
+                        || error == SpeechRecognizer.ERROR_SERVER
+                        || error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                    Log.w(TAG, "Inline recognizer error " + error + ", launching VoiceCaptureActivity fallback");
+                    if (launchFallbackActivity(ctx)) return;
+                }
+                String msg = mapError(error);
+                updateHudState(false, "Voice Assistant", msg);
+                MAIN.postDelayed(HIDE_HUD_RUNNABLE, 2600);
             }
+            @Override public void onResults(Bundle results) {
+                isListening = false;
+                lastEndMs = SystemClock.uptimeMillis();
+                stopBluetoothMicSco(ctx);
+                MAIN.removeCallbacks(TIMEOUT_RUNNABLE);
+                ArrayList<String> matches = results != null
+                        ? results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                if (recognizer != null) {
+                    try { recognizer.destroy(); } catch (Throwable ignored) { }
+                    recognizer = null;
+                }
+                if (matches != null && !matches.isEmpty()) {
+                    handleCommand(ctx, matches.get(0));
+                } else {
+                    updateHudState(false, "Didn't hear anything", "Try speaking closer to the TV remote mic.");
+                    MAIN.postDelayed(HIDE_HUD_RUNNABLE, 2200);
+                }
+            }
+            @Override public void onPartialResults(Bundle partialResults) {
+                ArrayList<String> matches = partialResults != null
+                        ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
+                if (matches != null && !matches.isEmpty()) {
+                    String partial = matches.get(0);
+                    if (partial != null && !partial.trim().isEmpty()) {
+                        updateHudState(true, "Listening...", "\"" + partial.trim() + "\"");
+                    }
+                }
+            }
+            @Override public void onEvent(int eventType, Bundle params) { }
         });
-    }
 
-    private static void stopAndDestroyRecognizer() {
+        Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+        intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+        intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+        intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5);
+        intent.putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.getPackageName());
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L);
+        intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1200L);
         try {
-            if (activeRecognizer != null) {
-                activeRecognizer.cancel();
-                activeRecognizer.destroy();
-            }
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, I18n.locale(ctx).toLanguageTag());
         } catch (Throwable ignored) { }
-        activeRecognizer = null;
-    }
 
-    public static void handleSpokenCommand(final Context ctx, final String rawSpoken) {
-        final String text = rawSpoken.trim();
-        final String lower = text.toLowerCase(Locale.ROOT)
-                .replaceAll("[?!.,]+$", "")
-                .trim();
-
-        // 1. Check if it is a question or math calculation -> answer naturally with voice + HUD!
-        if (isQuestionOrMath(lower)) {
-            showHud(ctx, "“" + text + "”", "Finding answer…", 0L);
-            new Thread(() -> {
-                String answer = resolveQuestionAnswer(text, lower);
-                MAIN.post(() -> {
-                    showHud(ctx, "“" + text + "”", answer, 6500L);
-                    speakNatural(ctx, answer);
-                });
-            }, "ferrodeck-qa").start();
-            return;
-        }
-
-        // 2. System navigation / Control Center commands (silent execution)
-        if (lower.equals("go home") || lower.equals("home screen") || lower.equals("open home")) {
-            hideHud();
-            Intent home = new Intent(ctx, MainActivity.class)
-                    .setAction(Intent.ACTION_MAIN)
-                    .addCategory(Intent.CATEGORY_HOME)
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            ctx.startActivity(home);
-            return;
-        }
-        if (lower.contains("control center") || lower.contains("control panel") || lower.contains("quick settings")) {
-            hideHud();
-            MainActivity.nativeOnRemoteKey(82, 0); // OpenControlCenter
-            return;
-        }
-        if (lower.equals("open settings") || lower.equals("settings") || lower.equals("home settings")) {
-            hideHud();
-            MainActivity.nativeOnRemoteKey(176, 0); // OpenSettings
-            return;
-        }
-        if (lower.contains("clean memory") || lower.contains("free ram") || lower.contains("boost memory")) {
-            showHud(ctx, "Memory Cleaned", "Background apps cleared.", 2000L);
-            if (MainActivity.activeInstance != null) {
-                MainActivity.activeInstance.cleanMemoryFromRust();
-            }
-            return;
-        }
-
-        // 3. Compound command: "search <query> on/in <app>" or "open <app> and search <query>"
-        String compoundApp = null;
-        String compoundQuery = null;
-        if (lower.startsWith("search ") || lower.startsWith("find ") || lower.startsWith("play ")) {
-            String rest = text.substring(text.indexOf(' ') + 1).trim();
-            String restLower = rest.toLowerCase(Locale.ROOT);
-            int splitIdx = restLower.lastIndexOf(" on ");
-            int sepLen = 4;
-            if (splitIdx < 0) {
-                splitIdx = restLower.lastIndexOf(" in ");
-            }
-            if (splitIdx > 0) {
-                compoundQuery = rest.substring(0, splitIdx).trim();
-                compoundApp = rest.substring(splitIdx + sepLen).trim();
-            }
-        } else if ((lower.startsWith("open ") || lower.startsWith("launch ")) && lower.contains(" and search ")) {
-            int idx = lower.indexOf(" and search ");
-            int startApp = text.indexOf(' ') + 1;
-            compoundApp = text.substring(startApp, idx).trim();
-            compoundQuery = text.substring(idx + " and search ".length()).trim();
-        }
-
-        if (compoundApp != null && compoundQuery != null && !compoundQuery.isEmpty()) {
-            String pkg = findAppPackageByCustomOrRealName(ctx, compoundApp);
-            if (pkg != null) {
-                String disp = getEffectiveAppName(ctx, pkg);
-                showHud(ctx, "Searching " + disp, "“" + compoundQuery + "”", 2200L);
-                dispatchInAppSearch(ctx, pkg, compoundQuery);
-                return;
-            }
-        }
-
-        // 4. Explicit app launch: "open <app name>" / "launch <app name>" / "start <app name>"
-        if (lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ")) {
-            String targetName = text.substring(text.indexOf(' ') + 1).trim();
-            String pkg = findAppPackageByCustomOrRealName(ctx, targetName);
-            if (pkg != null) {
-                String disp = getEffectiveAppName(ctx, pkg);
-                showHud(ctx, "Opening " + disp, "", 1600L);
-                launchPackage(ctx, pkg);
-                return;
-            }
-        }
-
-        // 5. Contextual in-app search: if user is currently inside YouTube, TizenTube,
-        //    SmartTube, Koji TV Browser, or any other foreground app, search the query inside it!
-        String fgPkg = getActiveForegroundApp(ctx);
-        if (fgPkg != null && !fgPkg.isEmpty() && !ctx.getPackageName().equals(fgPkg)) {
-            String query = text;
-            if (lower.startsWith("search for ")) {
-                query = text.substring("search for ".length()).trim();
-            } else if (lower.startsWith("search ")) {
-                query = text.substring("search ".length()).trim();
-            } else if (lower.startsWith("look up ")) {
-                query = text.substring("look up ".length()).trim();
-            }
-            String disp = getEffectiveAppName(ctx, fgPkg);
-            showHud(ctx, "Searching in " + disp, "“" + query + "”", 2200L);
-            dispatchInAppSearch(ctx, fgPkg, query);
-            return;
-        }
-
-        // 6. On Home Screen without "open": check if spoken phrase directly matches a renamed/installed app
-        String directPkg = findAppPackageByCustomOrRealName(ctx, text);
-        if (directPkg != null) {
-            String disp = getEffectiveAppName(ctx, directPkg);
-            showHud(ctx, "Opening " + disp, "", 1600L);
-            launchPackage(ctx, directPkg);
-            return;
-        }
-
-        // 7. Fallback on Home Screen: open FerroDeck's native Search Overlay pre-filled with the query!
-        hideHud();
-        String cleanQuery = lower.startsWith("search ") ? text.substring(7).trim() : text;
-        MainActivity.nativeOpenSearchWithQuery(cleanQuery);
-    }
-
-    private static String getActiveForegroundApp(Context ctx) {
-        String fg = RemoteFilterService.foregroundPackage;
-        if (fg != null && !fg.isEmpty() && !ctx.getPackageName().equals(fg)
-                && !"com.android.systemui".equals(fg)) {
-            return fg;
-        }
-        return MainActivity.lastLaunchedPackage;
-    }
-
-    /**
-     * Resolves an app package by matching:
-     *  1. Custom renamed label saved in `ferrodeck_apps` (e.g., TizenTube renamed to "YouTube")
-     *  2. Installed app label from PackageManager
-     *  3. Package name / common aliases
-     */
-    public static String findAppPackageByCustomOrRealName(Context ctx, String queryName) {
-        if (queryName == null || queryName.trim().isEmpty()) return null;
-        String needle = normalizeName(queryName);
-        if (needle.isEmpty()) return null;
-
-        PackageManager pm = ctx.getPackageManager();
-        SharedPreferences sp = ctx.getSharedPreferences("ferrodeck_apps", Context.MODE_PRIVATE);
-
-        // Pass 1: Exact match against custom renamed names first (highest priority!)
-        for (Map.Entry<String, ?> entry : sp.getAll().entrySet()) {
-            String k = entry.getKey();
-            if (k.startsWith("rename_") && entry.getValue() instanceof String) {
-                String pkg = k.substring("rename_".length());
-                String customNorm = normalizeName((String) entry.getValue());
-                if (!customNorm.isEmpty() && customNorm.equals(needle) && isPackageInstalled(pm, pkg)) {
-                    return pkg;
-                }
-            }
-        }
-
-        // Pass 2: Partial match against custom renamed names
-        for (Map.Entry<String, ?> entry : sp.getAll().entrySet()) {
-            String k = entry.getKey();
-            if (k.startsWith("rename_") && entry.getValue() instanceof String) {
-                String pkg = k.substring("rename_".length());
-                String customNorm = normalizeName((String) entry.getValue());
-                if (!customNorm.isEmpty()
-                        && (customNorm.contains(needle) || needle.contains(customNorm))
-                        && isPackageInstalled(pm, pkg)) {
-                    return pkg;
-                }
-            }
-        }
-
-        // Pass 3: Collect all launchable apps (Leanback + standard) and match effective label
-        List<ResolveInfo> all = new ArrayList<>();
-        Intent leanback = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER);
-        all.addAll(pm.queryIntentActivities(leanback, 0));
-        Intent launcher = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
-        all.addAll(pm.queryIntentActivities(launcher, 0));
-
-        String bestPartialPkg = null;
-        int bestScore = 0;
-
-        for (ResolveInfo ri : all) {
-            if (ri.activityInfo == null) continue;
-            String pkg = ri.activityInfo.packageName;
-            if (ctx.getPackageName().equals(pkg)) continue;
-
-            String customName = sp.getString("rename_" + pkg, null);
-            String effective = (customName != null && !customName.trim().isEmpty())
-                    ? customName
-                    : ri.loadLabel(pm).toString();
-            String normLabel = normalizeName(effective);
-            String rawNorm = normalizeName(ri.loadLabel(pm).toString());
-
-            if (normLabel.equals(needle) || rawNorm.equals(needle)) {
-                return pkg;
-            }
-            if (normLabel.startsWith(needle) || rawNorm.startsWith(needle)) {
-                if (bestScore < 3) {
-                    bestScore = 3;
-                    bestPartialPkg = pkg;
-                }
-            } else if (normLabel.contains(needle) || rawNorm.contains(needle)
-                    || (needle.length() >= 4 && (needle.contains(normLabel) || needle.contains(rawNorm)))) {
-                if (bestScore < 2) {
-                    bestScore = 2;
-                    bestPartialPkg = pkg;
-                }
-            }
-        }
-        return bestPartialPkg;
-    }
-
-    private static boolean isPackageInstalled(PackageManager pm, String pkg) {
+        updateHudState(true, "Waking mic...", "Hold remote near mouth and speak");
+        isListening = true;
+        MAIN.removeCallbacks(TIMEOUT_RUNNABLE);
+        MAIN.postDelayed(TIMEOUT_RUNNABLE, 9000);
         try {
-            pm.getPackageInfo(pkg, 0);
-            return true;
+            recognizer.startListening(intent);
+        } catch (Throwable t) {
+            Log.w(TAG, "startListening exception: " + t.getMessage());
+            isListening = false;
+            MAIN.removeCallbacks(TIMEOUT_RUNNABLE);
+            stopBluetoothMicSco(ctx);
+            launchFallbackActivity(ctx);
+        }
+    }
+
+    private static boolean isInlineRecognitionSupported(Context ctx, ComponentName resolvedService) {
+        if (resolvedService != null) return true;
+        try {
+            return SpeechRecognizer.isRecognitionAvailable(ctx);
         } catch (Throwable ignored) {
             return false;
         }
     }
 
-    private static String normalizeName(String s) {
-        return s == null ? "" : s.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\p{L}]", "");
-    }
-
-    public static String getEffectiveAppName(Context ctx, String pkg) {
-        SharedPreferences sp = ctx.getSharedPreferences("ferrodeck_apps", Context.MODE_PRIVATE);
-        String custom = sp.getString("rename_" + pkg, null);
-        if (custom != null && !custom.trim().isEmpty()) {
-            return custom.trim();
-        }
+    private static ComponentName resolveRecognitionService(Context ctx) {
         try {
-            PackageManager pm = ctx.getPackageManager();
-            return pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
-        } catch (Throwable ignored) {
-            return pkg;
-        }
-    }
-
-    public static void launchPackage(Context ctx, String pkg) {
-        if (pkg == null || pkg.isEmpty()) return;
-        try {
-            PackageManager pm = ctx.getPackageManager();
-            Intent i = pm.getLeanbackLaunchIntentForPackage(pkg);
-            if (i == null) i = pm.getLaunchIntentForPackage(pkg);
-            if (i != null) {
-                MainActivity.lastLaunchedPackage = pkg;
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(i);
-            }
-        } catch (Throwable ignored) { }
-    }
-
-    /**
-     * Dispatches an in-app search directly into `targetPkg` (YouTube, TizenTube, SmartTube,
-     * Koji TV Browser, Chrome, Play Store, etc.) and brings search results forward.
-     */
-    public static void dispatchInAppSearch(Context ctx, String targetPkg, String query) {
-        if (targetPkg == null || targetPkg.isEmpty() || query == null || query.trim().isEmpty()) return;
-        String q = query.trim();
-        MainActivity.lastLaunchedPackage = targetPkg;
-        PackageManager pm = ctx.getPackageManager();
-        String pkgLower = targetPkg.toLowerCase(Locale.ROOT);
-        String encoded = URLEncoder.encode(q, StandardCharsets.UTF_8);
-
-        // 1. YouTube / TizenTube / SmartTube clients: open YouTube search results URL scoped to that app
-        if (pkgLower.contains("youtube") || pkgLower.contains("tizentube") || pkgLower.contains("smarttube")) {
-            try {
-                Intent ytSearch = new Intent(Intent.ACTION_SEARCH);
-                ytSearch.setPackage(targetPkg);
-                ytSearch.putExtra(SearchManager.QUERY, q);
-                ytSearch.putExtra("query", q);
-                ytSearch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                if (ytSearch.resolveActivity(pm) != null) {
-                    ctx.startActivity(ytSearch);
-                    return;
+            String secure = Settings.Secure.getString(ctx.getContentResolver(), "voice_recognition_service");
+            if (secure != null && !secure.trim().isEmpty()) {
+                ComponentName cn = ComponentName.unflattenFromString(secure.trim());
+                if (cn != null) {
+                    Intent probe = new Intent(RecognitionService.SERVICE_INTERFACE).setComponent(cn);
+                    List<ResolveInfo> ris = ctx.getPackageManager().queryIntentServices(probe, 0);
+                    if (ris != null && !ris.isEmpty()) return cn;
                 }
-            } catch (Throwable ignored) { }
-
-            try {
-                Intent ytUrl = new Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://www.youtube.com/results?search_query=" + encoded));
-                ytUrl.setPackage(targetPkg);
-                ytUrl.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(ytUrl);
-                return;
-            } catch (Throwable ignored) { }
-        }
-
-        // 2. Browsers (Koji TV Browser, Chrome, Firefox, TV Bro, etc.): open Google search URL in that browser
-        if (pkgLower.contains("koji") || pkgLower.contains("browser") || pkgLower.contains("chrome")
-                || pkgLower.contains("firefox") || pkgLower.contains("webview") || pkgLower.contains("opera")) {
-            try {
-                Intent webSearch = new Intent(
-                        Intent.ACTION_VIEW,
-                        Uri.parse("https://www.google.com/search?q=" + encoded));
-                webSearch.setPackage(targetPkg);
-                webSearch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                ctx.startActivity(webSearch);
-                return;
-            } catch (Throwable ignored) { }
-        }
-
-        // 3. Generic Android app ACTION_SEARCH / MEDIA_PLAY_FROM_SEARCH
-        String[] searchActions = new String[]{
-            Intent.ACTION_SEARCH,
-            "android.media.action.MEDIA_PLAY_FROM_SEARCH",
-            "com.google.android.gms.actions.SEARCH_ACTION"
-        };
-        for (String act : searchActions) {
-            try {
-                Intent si = new Intent(act);
-                si.setPackage(targetPkg);
-                si.putExtra(SearchManager.QUERY, q);
-                si.putExtra("query", q);
-                si.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                if (si.resolveActivity(pm) != null) {
-                    ctx.startActivity(si);
-                    return;
-                }
-            } catch (Throwable ignored) { }
-        }
-
-        // 4. Accessibility UI fallback: if the app is already open with a search box, fill it directly
-        if (RemoteFilterService.instance != null
-                && RemoteFilterService.instance.tryFillSearchFieldInForeground(q)) {
-            return;
-        }
-
-        // 5. Final fallback: launch the app and open web search if it accepts https URLs
-        try {
-            Intent viewFallback = new Intent(
-                    Intent.ACTION_VIEW,
-                    Uri.parse("https://www.google.com/search?q=" + encoded));
-            viewFallback.setPackage(targetPkg);
-            viewFallback.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            if (viewFallback.resolveActivity(pm) != null) {
-                ctx.startActivity(viewFallback);
-                return;
             }
         } catch (Throwable ignored) { }
 
-        launchPackage(ctx, targetPkg);
-    }
-
-    // ------------------------------------------------------------------ Question & Math Engine
-
-    private static boolean isQuestionOrMath(String lower) {
-        if (lower.startsWith("what ") || lower.startsWith("what's ") || lower.startsWith("whats ")
-                || lower.startsWith("who ") || lower.startsWith("who's ") || lower.startsWith("whos ")
-                || lower.startsWith("where ") || lower.startsWith("when ")
-                || lower.startsWith("why ") || lower.startsWith("how ")
-                || lower.startsWith("calculate ") || lower.startsWith("define ")
-                || lower.startsWith("tell me about ")) {
-            return true;
-        }
-        return extractMathExpression(lower) != null;
-    }
-
-    private static String extractMathExpression(String lower) {
-        String expr = lower
-                .replace("what is", "")
-                .replace("what's", "")
-                .replace("whats", "")
-                .replace("calculate", "")
-                .replace("multiplied by", "*")
-                .replace("divided by", "/")
-                .replace("times", "*")
-                .replace("into", "*")
-                .replace("plus", "+")
-                .replace("minus", "-")
-                .replace("x", "*")
-                .replace("×", "*")
-                .replace("÷", "/")
-                .trim();
-        if (expr.matches("[0-9.+\\-*/()\\s]+") && expr.matches(".*[+\\-*/].*") && expr.matches(".*[0-9].*")) {
-            return expr;
-        }
+        try {
+            List<ResolveInfo> services = ctx.getPackageManager().queryIntentServices(
+                    new Intent(RecognitionService.SERVICE_INTERFACE), 0);
+            if (services != null && !services.isEmpty()) {
+                ComponentName fallback = null;
+                for (ResolveInfo ri : services) {
+                    if (ri == null || ri.serviceInfo == null) continue;
+                    ServiceInfo si = ri.serviceInfo;
+                    ComponentName cn = new ComponentName(si.packageName, si.name);
+                    if (si.packageName.contains("googlequicksearchbox")
+                            || si.packageName.contains("katniss")
+                            || si.packageName.contains("as")) {
+                        return cn;
+                    }
+                    if (fallback == null) fallback = cn;
+                }
+                return fallback;
+            }
+        } catch (Throwable ignored) { }
         return null;
     }
 
-    private static String resolveQuestionAnswer(String rawText, String lower) {
-        // 1. Fast local arithmetic evaluation (e.g. "what is 15x2" -> "15 times 2 is 30.")
-        String mathExpr = extractMathExpression(lower);
-        if (mathExpr != null) {
-            try {
-                double val = evalSimpleMath(mathExpr);
-                if (!Double.isNaN(val) && !Double.isInfinite(val)) {
-                    String formatted = (Math.abs(val - Math.rint(val)) < 1e-9)
-                            ? String.valueOf((long) Math.rint(val))
-                            : String.format(Locale.US, "%.4f", val).replaceAll("0+$", "").replaceAll("\\.$", "");
-                    return "The answer is " + formatted + ".";
+    private static boolean launchFallbackActivity(Context ctx) {
+        try {
+            Intent probe = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            if (probe.resolveActivity(ctx.getPackageManager()) == null) {
+                if (!triedInlineOnce) {
+                    updateHudState(false, "Voice Unavailable", "No speech recognition engine found on this TV.");
+                    MAIN.postDelayed(HIDE_HUD_RUNNABLE, 3000);
                 }
-            } catch (Throwable ignored) { }
+                return false;
+            }
+            hideHud();
+            Intent act = new Intent(ctx, VoiceCaptureActivity.class);
+            if (!(ctx instanceof Activity)) {
+                act.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            }
+            ctx.startActivity(act);
+            return true;
+        } catch (Throwable t) {
+            updateHudState(false, "Voice Error", "Speech recognition could not start: " + t.getMessage());
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 2800);
+            return false;
         }
-
-        // 2. Clean topic query for background knowledge search
-        String topic = rawText
-                .replaceAll("(?i)^(what is|what's|whats|who is|who's|whos|where is|when was|tell me about|define)\\s+", "")
-                .replaceAll("[?!.]+$", "")
-                .trim();
-        if (topic.isEmpty()) topic = rawText;
-
-        // 3. Query DuckDuckGo Instant Answer API
-        try {
-            String urlStr = "https://api.duckduckgo.com/?q="
-                    + URLEncoder.encode(topic, StandardCharsets.UTF_8)
-                    + "&format=json&no_html=1&skip_disambig=1";
-            String body = httpGet(urlStr);
-            if (body != null && !body.isEmpty()) {
-                JSONObject json = new JSONObject(body);
-                String ans = json.optString("Answer", "").trim();
-                if (!ans.isEmpty()) return trimToTwoSentences(ans);
-                String abs = json.optString("AbstractText", "").trim();
-                if (!abs.isEmpty()) return trimToTwoSentences(abs);
-            }
-        } catch (Throwable ignored) { }
-
-        // 4. Fallback to Wikipedia REST summary
-        try {
-            String wikiTitle = URLEncoder.encode(topic.replace(' ', '_'), StandardCharsets.UTF_8);
-            String wikiBody = httpGet("https://en.wikipedia.org/api/rest_v1/page/summary/" + wikiTitle);
-            if (wikiBody != null && !wikiBody.isEmpty()) {
-                JSONObject wj = new JSONObject(wikiBody);
-                String extract = wj.optString("extract", "").trim();
-                if (!extract.isEmpty()) return trimToTwoSentences(extract);
-            }
-        } catch (Throwable ignored) { }
-
-        return "Here is what I found for " + topic + ".";
     }
 
-    private static String trimToTwoSentences(String text) {
-        String clean = text.replaceAll("\\s+", " ").trim();
-        int firstEnd = clean.indexOf(". ");
-        if (firstEnd > 0) {
-            int secondEnd = clean.indexOf(". ", firstEnd + 2);
-            if (secondEnd > 0 && secondEnd < 240) {
-                return clean.substring(0, secondEnd + 1);
+    static void onFallbackRecognizerResult(Context ctx, String spoken) {
+        isListening = false;
+        stopBluetoothMicSco(ctx);
+        if (spoken != null && !spoken.trim().isEmpty()) {
+            handleCommand(ctx, spoken);
+        } else {
+            updateHudState(false, "Didn't hear anything", "Try speaking again.");
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 2200);
+        }
+    }
+
+    static void onFallbackRecognizerFailed(Context ctx, String msg) {
+        isListening = false;
+        stopBluetoothMicSco(ctx);
+        if (msg != null && !msg.isEmpty()) {
+            updateHudState(false, "Voice Assistant", msg);
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 2500);
+        } else {
+            hideHud();
+        }
+    }
+
+    private static void startBluetoothMicSco(Context ctx) {
+        if (ctx == null) return;
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && am.isBluetoothScoAvailableOffCall() && !am.isBluetoothScoOn()) {
+                am.startBluetoothSco();
+                scoStarted = true;
             }
-            if (firstEnd < 240) {
-                return clean.substring(0, firstEnd + 1);
+        } catch (Throwable ignored) { }
+    }
+
+    private static void stopBluetoothMicSco(Context ctx) {
+        if (!scoStarted || ctx == null) return;
+        scoStarted = false;
+        try {
+            AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+            if (am != null && am.isBluetoothScoOn()) {
+                am.stopBluetoothSco();
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private static String mapError(int err) {
+        switch (err) {
+            case SpeechRecognizer.ERROR_AUDIO: return "Microphone audio error (check remote battery/BT)";
+            case SpeechRecognizer.ERROR_NETWORK:
+            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT: return "Network unavailable for voice recognition";
+            case SpeechRecognizer.ERROR_NO_MATCH: return "Didn't catch that — try speaking clearly";
+            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT: return "No speech heard";
+            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: return "Microphone permission denied";
+            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY: return "Speech recognizer busy, try again";
+            case SpeechRecognizer.ERROR_SERVER: return "Speech service error";
+            default: return "Speech recognition unavailable (code " + err + ")";
+        }
+    }
+
+    public static void handleCommand(final Context rawCtx, final String rawText) {
+        final Context ctx = rawCtx.getApplicationContext();
+        final String query = rawText == null ? "" : rawText.trim();
+        final String lower = query.toLowerCase(Locale.US);
+        if (query.isEmpty()) {
+            hideHud();
+            return;
+        }
+
+        // Fast launcher & control center commands
+        if (lower.matches("^(open )?(control cent(er|re)|quick settings)$")) {
+            updateHudState(false, "\"" + query + "\"", "Opening Control Center");
+            MainActivity.openControlCenter(ctx, null);
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1100);
+            return;
+        }
+        if (lower.matches("^(open |connect )?(wi-?fi|wifi settings|network)$")) {
+            updateHudState(false, "\"" + query + "\"", "Opening Wi-Fi in Control Center");
+            MainActivity.openControlCenter(ctx, "wifi");
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1100);
+            return;
+        }
+        if (lower.matches("^(open |connect |pair )?(bluetooth|bluetooth devices)$")) {
+            updateHudState(false, "\"" + query + "\"", "Opening Bluetooth in Control Center");
+            MainActivity.openControlCenter(ctx, "bluetooth");
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1100);
+            return;
+        }
+        if (lower.matches("^(open )?(audio|sound settings|volume settings)$")) {
+            updateHudState(false, "\"" + query + "\"", "Opening Audio in Control Center");
+            MainActivity.openControlCenter(ctx, "audio");
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1100);
+            return;
+        }
+        if (lower.matches("^(open )?(recent apps|recents|app switcher)$")) {
+            updateHudState(false, "\"" + query + "\"", "Opening Recent Apps");
+            MainActivity.openRecentApps(ctx);
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1100);
+            return;
+        }
+        if (lower.matches("^(open )?(inputs|hdmi|hdmi inputs|tv inputs)$")) {
+            updateHudState(false, "\"" + query + "\"", "Opening Inputs");
+            MainActivity.openInputs(ctx);
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1100);
+            return;
+        }
+        if (lower.matches("^(open )?(settings|home settings)$")) {
+            updateHudState(false, "\"" + query + "\"", "Opening Home Settings");
+            MainActivity.openSettings(ctx, "");
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1100);
+            return;
+        }
+        if (lower.matches("^(open )?(weather|forecast)$")) {
+            updateHudState(false, "\"" + query + "\"", "Opening 5-Day Weather");
+            MainActivity.openWeather(ctx);
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1100);
+            return;
+        }
+        if (lower.matches("^(ambient mode|screensaver|lock screen)$")) {
+            updateHudState(false, "\"" + query + "\"", "Starting Ambient Mode");
+            ControlPanelOverlay.startAmbientMode(ctx);
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 900);
+            return;
+        }
+        if (lower.matches("^(turn off (the )?(screen|tv)|power off|sleep|sleep now)$")) {
+            updateHudState(false, "\"" + query + "\"", "Turning display off");
+            MAIN.postDelayed(() -> {
+                hideHud();
+                SleepReceiver.sleepNow(ctx);
+            }, 600);
+            return;
+        }
+        if (lower.matches("^(clean|free|boost|clear) (ram|memory)$")) {
+            ControlCenterBridge.CleanResult cr = ControlCenterBridge.cleanMemory(ctx);
+            String resp = "Closed " + cr.closedCount + " background apps, freed " + cr.freedMb + " MB.";
+            updateHudState(false, "Memory Boost", resp);
+            speak(ctx, resp);
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 3000);
+            return;
+        }
+
+        // Volume / Media controls
+        AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
+        if (am != null) {
+            if (lower.contains("volume up") || lower.contains("louder") || lower.contains("increase volume")) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_RAISE, AudioManager.FLAG_SHOW_UI);
+                updateHudState(false, "\"" + query + "\"", "Turned volume up");
+                MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1500);
+                return;
+            }
+            if (lower.contains("volume down") || lower.contains("quieter") || lower.contains("decrease volume")) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_LOWER, AudioManager.FLAG_SHOW_UI);
+                updateHudState(false, "\"" + query + "\"", "Turned volume down");
+                MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1500);
+                return;
+            }
+            if (lower.equals("mute") || lower.contains("mute audio") || lower.contains("mute volume")) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_MUTE, AudioManager.FLAG_SHOW_UI);
+                updateHudState(false, "\"" + query + "\"", "Audio muted");
+                MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1500);
+                return;
+            }
+            if (lower.contains("unmute")) {
+                am.adjustStreamVolume(AudioManager.STREAM_MUSIC, AudioManager.ADJUST_UNMUTE, AudioManager.FLAG_SHOW_UI);
+                updateHudState(false, "\"" + query + "\"", "Audio unmuted");
+                MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1500);
+                return;
             }
         }
-        return clean.length() > 220 ? clean.substring(0, 217) + "..." : clean;
+
+        if (lower.equals("pause") || lower.equals("play") || lower.contains("resume playback")) {
+            sendMediaKey(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+            updateHudState(false, "\"" + query + "\"", "Toggled playback");
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1500);
+            return;
+        }
+        if (lower.equals("home") || lower.contains("go home")) {
+            Intent home = new Intent(ctx, MainActivity.class)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            ctx.startActivity(home);
+            hideHud();
+            return;
+        }
+
+        // Search inside FerroDeck's Liquid Glass Search
+        if (lower.startsWith("search for ") || lower.startsWith("search ") || lower.startsWith("find ") || lower.startsWith("watch ")) {
+            String term = query.replaceFirst("(?i)^(search for |search |find |watch )", "").trim();
+            if (!term.isEmpty()) {
+                updateHudState(false, "Searching \"" + term + "\"", "Opening Universal Search");
+                MainActivity.openSearchWithQuery(ctx, term);
+                MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1000);
+                return;
+            }
+        }
+
+        // Play / search on YouTube explicitly
+        if (lower.startsWith("play ") && !lower.equals("play")) {
+            String media = query.substring(5).trim();
+            updateHudState(false, "Playing on YouTube", media);
+            speak(ctx, "Searching YouTube for " + media);
+            try {
+                Intent yt = new Intent(Intent.ACTION_SEARCH);
+                yt.setPackage("com.google.android.youtube.tv");
+                yt.putExtra(SearchManager.QUERY, media);
+                yt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                if (yt.resolveActivity(ctx.getPackageManager()) != null) {
+                    ctx.startActivity(yt);
+                    MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1800);
+                    return;
+                }
+            } catch (Throwable ignored) { }
+            try {
+                Intent webYt = new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://www.youtube.com/results?search_query=" + URLEncoder.encode(media, "UTF-8")));
+                webYt.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(webYt);
+            } catch (Throwable ignored) { }
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1800);
+            return;
+        }
+
+        // Open installed app by name
+        if (lower.startsWith("open ") || lower.startsWith("launch ") || lower.startsWith("start ")) {
+            String target = lower.replaceFirst("^(open|launch|start) ", "").trim();
+            if (tryLaunchAppByVoice(ctx, target)) {
+                updateHudState(false, "Launching " + target, "");
+                speak(ctx, "Opening " + target);
+                MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1600);
+                return;
+            }
+        }
+
+        // Built-in Weather voice query using FerroDeck live telemetry
+        if (lower.contains("weather") || lower.contains("temperature") || lower.contains("forecast")) {
+            Weather.Data w = Weather.cached(ctx);
+            if (w != null && w.place != null && !w.place.isEmpty()) {
+                String desc = Weather.describe(ctx, w.code, w.day);
+                String ans = "In " + w.place + ", it's currently " + Weather.formatTemp(ctx, w.temp)
+                        + (desc.isEmpty() ? "." : (" and " + desc.toLowerCase(Locale.US) + "."));
+                updateHudState(false, "\"" + query + "\"", ans);
+                speak(ctx, ans);
+                MAIN.postDelayed(HIDE_HUD_RUNNABLE, 6000);
+                return;
+            }
+        }
+
+        // Time / Date
+        if (lower.contains("what time") || lower.equals("time")) {
+            String t = java.text.DateFormat.getTimeInstance(java.text.DateFormat.SHORT).format(new java.util.Date());
+            String ans = "It is currently " + t + ".";
+            updateHudState(false, "\"" + query + "\"", ans);
+            speak(ctx, ans);
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 4500);
+            return;
+        }
+        if (lower.contains("what day") || lower.contains("date today") || lower.equals("date")) {
+            String d = java.text.DateFormat.getDateInstance(java.text.DateFormat.FULL).format(new java.util.Date());
+            String ans = "Today is " + d + ".";
+            updateHudState(false, "\"" + query + "\"", ans);
+            speak(ctx, ans);
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 4500);
+            return;
+        }
+
+        // Math eval
+        Double mathAns = tryEvalMath(lower);
+        if (mathAns != null) {
+            String fmt = (mathAns == Math.floor(mathAns) && !Double.isInfinite(mathAns))
+                    ? String.valueOf((long) mathAns.doubleValue())
+                    : String.format(Locale.US, "%.2f", mathAns);
+            String ans = "The answer is " + fmt + ".";
+            updateHudState(false, "\"" + query + "\"", ans);
+            speak(ctx, ans);
+            MAIN.postDelayed(HIDE_HUD_RUNNABLE, 5000);
+            return;
+        }
+
+        // Web Knowledge Q&A (DuckDuckGo + Wikipedia)
+        updateHudState(true, "\"" + query + "\"", "Searching knowledge...");
+        EXEC.execute(() -> {
+            String answer = fetchWebAnswer(query);
+            MAIN.post(() -> {
+                if (answer != null && !answer.isEmpty()) {
+                    updateHudState(false, "\"" + query + "\"", answer);
+                    speak(ctx, answer);
+                    MAIN.postDelayed(HIDE_HUD_RUNNABLE, 7500);
+                } else {
+                    if (tryLaunchAppByVoice(ctx, lower)) {
+                        updateHudState(false, "Opening " + query, "");
+                        MAIN.postDelayed(HIDE_HUD_RUNNABLE, 1800);
+                    } else {
+                        String fallback = "Searching FerroDeck for \"" + query + "\"";
+                        updateHudState(false, "\"" + query + "\"", fallback);
+                        MainActivity.openSearchWithQuery(ctx, query);
+                        MAIN.postDelayed(HIDE_HUD_RUNNABLE, 2200);
+                    }
+                }
+            });
+        });
+    }
+
+    private static boolean tryLaunchAppByVoice(Context ctx, String target) {
+        if (target == null || target.isEmpty()) return false;
+        PackageManager pm = ctx.getPackageManager();
+        for (MainActivity.AppEntry e : MainActivity.getCachedApps()) {
+            if (e == null || e.label == null) continue;
+            String lbl = e.label.toLowerCase(Locale.US);
+            if (lbl.equals(target) || lbl.contains(target) || target.contains(lbl)) {
+                return MainActivity.launchEntry(ctx, e);
+            }
+        }
+        Intent[] probes = {
+            new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LEANBACK_LAUNCHER),
+            new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        };
+        for (Intent q : probes) {
+            List<ResolveInfo> list = pm.queryIntentActivities(q, 0);
+            if (list == null) continue;
+            for (ResolveInfo ri : list) {
+                if (ri == null || ri.activityInfo == null) continue;
+                String lbl = ri.loadLabel(pm).toString().toLowerCase(Locale.US);
+                if (lbl.equals(target) || lbl.contains(target)) {
+                    Intent launch = pm.getLeanbackLaunchIntentForPackage(ri.activityInfo.packageName);
+                    if (launch == null) launch = pm.getLaunchIntentForPackage(ri.activityInfo.packageName);
+                    if (launch != null) {
+                        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        ctx.startActivity(launch);
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void sendMediaKey(int keyCode) {
+        EXEC.execute(() -> {
+            try {
+                new Instrumentation().sendKeyDownUpSync(keyCode);
+            } catch (Throwable ignored) { }
+        });
+    }
+
+    private static String fetchWebAnswer(String query) {
+        try {
+            String u = "https://api.duckduckgo.com/?q=" + URLEncoder.encode(query, "UTF-8")
+                    + "&format=json&no_html=1&skip_disambig=1";
+            String ddg = httpGet(u);
+            if (ddg != null) {
+                JSONObject j = new JSONObject(ddg);
+                String abs = j.optString("AbstractText", "").trim();
+                if (!abs.isEmpty()) return abs;
+                String ans = j.optString("Answer", "").trim();
+                if (!ans.isEmpty()) return ans;
+                String def = j.optString("Definition", "").trim();
+                if (!def.isEmpty()) return def;
+            }
+            String cleanTopic = query.toLowerCase(Locale.US)
+                    .replaceAll("^(who is|who was|what is|what was|where is|tell me about|define) ", "")
+                    .trim().replace(" ", "_");
+            if (!cleanTopic.isEmpty()) {
+                String wiki = httpGet("https://en.wikipedia.org/api/rest_v1/page/summary/"
+                        + URLEncoder.encode(cleanTopic, "UTF-8"));
+                if (wiki != null) {
+                    JSONObject w = new JSONObject(wiki);
+                    String ext = w.optString("extract", "").trim();
+                    if (!ext.isEmpty()) {
+                        int firstDot = ext.indexOf(". ");
+                        if (firstDot > 20 && ext.length() > 210) {
+                            int secondDot = ext.indexOf(". ", firstDot + 2);
+                            if (secondDot > firstDot && secondDot < 280) {
+                                return ext.substring(0, secondDot + 1);
+                            }
+                            return ext.substring(0, firstDot + 1);
+                        }
+                        return ext;
+                    }
+                }
+            }
+        } catch (Throwable ignored) { }
+        return "";
     }
 
     private static String httpGet(String urlStr) {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
-            conn.setConnectTimeout(3500);
-            conn.setReadTimeout(4000);
-            conn.setRequestProperty("User-Agent", "FerroDeck/0.4 (AndroidTV)");
+            conn.setConnectTimeout(4500);
+            conn.setReadTimeout(4500);
+            conn.setRequestProperty("User-Agent", "FerroDeck/2.3 (Android TV)");
             if (conn.getResponseCode() != 200) return null;
             BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8));
             StringBuilder sb = new StringBuilder();
             String line;
             while ((line = br.readLine()) != null) sb.append(line);
-            br.close();
             return sb.toString();
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
     }
 
-    // Recursive-descent arithmetic evaluator (+, -, *, /, parentheses)
-    private static double evalSimpleMath(final String str) {
+    private static Double tryEvalMath(String s) {
+        try {
+            String expr = s.replaceAll("^(what is|calculate|compute|solve) ", "")
+                    .replace("plus", "+").replace("minus", "-")
+                    .replace("times", "*").replace("multiplied by", "*").replace("x", "*")
+                    .replace("divided by", "/").replace("over", "/")
+                    .replaceAll("[^0-9.+\\-*/() ]", "").trim();
+            if (!expr.matches(".*[0-9].*[+\\-*/].*[0-9].*")) return null;
+            return evalBasicExpr(expr);
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static double evalBasicExpr(final String str) {
         return new Object() {
             int pos = -1, ch;
             void nextChar() { ch = (++pos < str.length()) ? str.charAt(pos) : -1; }
@@ -685,7 +840,8 @@ public final class VoiceAssistant {
             double parse() {
                 nextChar();
                 double x = parseExpression();
-                return (pos < str.length()) ? Double.NaN : x;
+                if (pos < str.length()) throw new RuntimeException("Unexpected");
+                return x;
             }
             double parseExpression() {
                 double x = parseTerm();
@@ -708,186 +864,116 @@ public final class VoiceAssistant {
                 if (eat('-')) return -parseFactor();
                 double x;
                 int startPos = this.pos;
-                if (eat('(')) {
-                    x = parseExpression();
-                    eat(')');
-                } else if ((ch >= '0' && ch <= '9') || ch == '.') {
+                if (eat('(')) { x = parseExpression(); eat(')'); }
+                else if ((ch >= '0' && ch <= '9') || ch == '.') {
                     while ((ch >= '0' && ch <= '9') || ch == '.') nextChar();
                     x = Double.parseDouble(str.substring(startPos, this.pos));
-                } else {
-                    return Double.NaN;
-                }
+                } else throw new RuntimeException("Unexpected");
                 return x;
             }
         }.parse();
     }
 
-    // ------------------------------------------------------------------ Natural Neural TTS
+    private static void updateHudState(final boolean listening, final String title, final String body) {
+        // Primary: drive GPU Slint Voice HUD inside MainActivity when foregrounded
+        MainActivity.nativeSetVoiceHud(true, listening, title != null ? title : "", body != null ? body : "");
 
-    private static void speakNatural(final Context ctx, final String text) {
-        if (text == null || text.trim().isEmpty()) return;
-        try {
-            if (activeTts != null) {
-                activeTts.stop();
-                activeTts.shutdown();
-                activeTts = null;
-            }
-        } catch (Throwable ignored) { }
-
-        activeTts = new TextToSpeech(ctx, status -> {
-            if (status == TextToSpeech.SUCCESS && activeTts != null) {
-                try {
-                    activeTts.setLanguage(Locale.US);
-                    // Prefer highest-quality natural/neural voice over robotic default
-                    if (Build.VERSION.SDK_INT >= 21) {
-                        Set<Voice> voices = activeTts.getVoices();
-                        if (voices != null) {
-                            Voice best = null;
-                            int bestRank = -1;
-                            for (Voice v : voices) {
-                                if (v == null || v.getLocale() == null) continue;
-                                if (!"en".equalsIgnoreCase(v.getLocale().getLanguage())) continue;
-                                int rank = v.getQuality();
-                                String nameLow = v.getName().toLowerCase(Locale.ROOT);
-                                if (nameLow.contains("neural") || nameLow.contains("wavenet")
-                                        || nameLow.contains("natural") || nameLow.contains("studio")) {
-                                    rank += 300;
-                                }
-                                if (!v.isNetworkConnectionRequired()) {
-                                    rank += 50; // Prefer fast, zero-lag local enhanced voice
-                                }
-                                if (rank > bestRank) {
-                                    bestRank = rank;
-                                    best = v;
-                                }
-                            }
-                            if (best != null) {
-                                activeTts.setVoice(best);
-                            }
-                        }
-                    }
-                    activeTts.setSpeechRate(0.98f);
-                    activeTts.setPitch(1.02f);
-                    activeTts.speak(text, TextToSpeech.QUEUE_FLUSH, null, "ferrodeck_qa");
-                } catch (Throwable ignored) { }
+        // Secondary: show system overlay HUD ONLY when user invoked Voice over another app
+        boolean fgSelf = MainActivity.activeInstance != null && MainActivity.activeInstance.resumed;
+        if (fgSelf) {
+            hideOverlayHud();
+            return;
+        }
+        MAIN.post(() -> {
+            Context host = PowerService.instance != null ? PowerService.instance
+                    : (MainActivity.activeInstance != null ? MainActivity.activeInstance : null);
+            if (host == null) return;
+            ensureOverlayHud(host);
+            if (hudTitleView != null) hudTitleView.setText(title != null ? title : "");
+            if (hudBodyView != null) {
+                String b = body != null ? body : "";
+                hudBodyView.setText(b);
+                hudBodyView.setVisibility(b.isEmpty() ? View.GONE : View.VISIBLE);
             }
         });
     }
 
-    // ------------------------------------------------------------------ Floating Liquid Glass HUD
+    private static void ensureOverlayHud(Context ctx) {
+        MAIN.removeCallbacks(HIDE_HUD_RUNNABLE);
+        if (hudRoot != null) return;
+        boolean canOverlay = (PowerService.instance != null)
+                || (Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx));
+        if (!canOverlay) return;
 
-    private static void showHud(Context ctx, String title, String sub, long autoHideMs) {
-        MAIN.removeCallbacks(AUTO_HIDE_HUD);
-        try {
-            MainActivity.nativeSetVoiceHud(true, title != null ? title : "", sub != null ? sub : "");
-        } catch (Throwable ignored) { }
+        wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+        if (wm == null) return;
 
-        // When FerroDeck is in the foreground, the native Rust Liquid Glass top pill renders cleanly
-        // with live blurred backdrop — no need for a duplicate Android overlay window on top.
-        if (MainActivity.isInForeground) {
-            removeOverlayWindowOnly();
-            if (autoHideMs > 0L) {
-                MAIN.postDelayed(AUTO_HIDE_HUD, autoHideMs);
-            }
-            return;
+        hudRoot = new LinearLayout(ctx);
+        hudRoot.setOrientation(LinearLayout.VERTICAL);
+        hudRoot.setPadding(44, 30, 44, 30);
+
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(0xEA181A22);
+        gd.setCornerRadius(34);
+        gd.setStroke(2, 0x55FFFFFF);
+        hudRoot.setBackground(gd);
+
+        hudTitleView = new TextView(ctx);
+        hudTitleView.setTextColor(Color.WHITE);
+        hudTitleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 19);
+        hudTitleView.setTypeface(Ui.font(ctx, "semibold"));
+        hudRoot.addView(hudTitleView);
+
+        hudBodyView = new TextView(ctx);
+        hudBodyView.setTextColor(0xD8E4E7EB);
+        hudBodyView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+        hudBodyView.setTypeface(Ui.font(ctx, "regular"));
+        hudBodyView.setPadding(0, 10, 0, 0);
+        hudBodyView.setMaxLines(4);
+        hudRoot.addView(hudBodyView);
+
+        int overlayType;
+        if (PowerService.instance != null && Build.VERSION.SDK_INT >= 22) {
+            overlayType = WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY;
+        } else if (Build.VERSION.SDK_INT >= 26) {
+            overlayType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY;
+        } else {
+            @SuppressWarnings("deprecation")
+            int legacy = WindowManager.LayoutParams.TYPE_PHONE;
+            overlayType = legacy;
         }
 
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                WindowManager.LayoutParams.WRAP_CONTENT,
+                overlayType,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        lp.y = 76;
+        lp.width = 760;
+
         try {
-            if (overlayPill == null) {
-                WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
-                if (wm == null) return;
-                overlayWm = wm;
-
-                LinearLayout box = new LinearLayout(ctx);
-                box.setOrientation(LinearLayout.VERTICAL);
-                box.setGravity(Gravity.CENTER_HORIZONTAL);
-                box.setPadding(48, 22, 48, 22);
-
-                // Liquid Glass vertical specular gradient + translucent frosted base + crisp rim
-                GradientDrawable bg = new GradientDrawable(
-                        GradientDrawable.Orientation.TOP_BOTTOM,
-                        new int[]{0xD828344C, 0xCC131826});
-                bg.setCornerRadius(999f);
-                bg.setStroke(2, 0x88FFFFFF);
-                box.setBackground(bg);
-                if (Build.VERSION.SDK_INT >= 21) {
-                    box.setElevation(18f);
-                }
-
-                TextView t1 = new TextView(ctx);
-                t1.setTextColor(Color.WHITE);
-                t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
-                t1.setGravity(Gravity.CENTER);
-                box.addView(t1);
-
-                TextView t2 = new TextView(ctx);
-                t2.setTextColor(0xFFB6DEFF);
-                t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-                t2.setGravity(Gravity.CENTER);
-                t2.setMaxWidth(920);
-                box.addView(t2);
-
-                int type = (RemoteFilterService.instance != null && Build.VERSION.SDK_INT >= 22)
-                        ? WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY
-                        : (Build.VERSION.SDK_INT >= 26
-                            ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
-                            : WindowManager.LayoutParams.TYPE_PHONE);
-
-                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT,
-                        type,
-                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                                | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                        PixelFormat.TRANSLUCENT);
-                lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-                lp.y = 36;
-
-                box.setOnClickListener(v -> stopListening());
-                overlayPill = box;
-                overlayTitle = t1;
-                overlaySub = t2;
-                wm.addView(box, lp);
-            }
-            updateHud(title, sub);
-            if (autoHideMs > 0L) {
-                MAIN.postDelayed(AUTO_HIDE_HUD, autoHideMs);
-            }
-        } catch (Throwable ignored) { }
-    }
-
-    private static void updateHud(String title, String sub) {
-        try {
-            MainActivity.nativeSetVoiceHud(true, title != null ? title : "", sub != null ? sub : "");
-        } catch (Throwable ignored) { }
-        if (overlayTitle != null) overlayTitle.setText(title);
-        if (overlaySub != null) {
-            if (sub == null || sub.isEmpty()) {
-                overlaySub.setVisibility(android.view.View.GONE);
-            } else {
-                overlaySub.setVisibility(android.view.View.VISIBLE);
-                overlaySub.setText(sub + "  ·  Back to stop");
-            }
+            wm.addView(hudRoot, lp);
+        } catch (Throwable t) {
+            Log.w(TAG, "Overlay HUD attach skipped: " + t.getMessage());
+            hudRoot = null;
         }
     }
 
-    private static void removeOverlayWindowOnly() {
-        try {
-            if (overlayWm != null && overlayPill != null) {
-                overlayWm.removeView(overlayPill);
+    private static void hideOverlayHud() {
+        MAIN.post(() -> {
+            if (hudRoot != null && wm != null) {
+                try { wm.removeView(hudRoot); } catch (Throwable ignored) { }
+                hudRoot = null;
+                hudTitleView = null;
+                hudBodyView = null;
             }
-        } catch (Throwable ignored) { }
-        overlayPill = null;
-        overlayTitle = null;
-        overlaySub = null;
+        });
     }
 
     public static void hideHud() {
-        MAIN.removeCallbacks(AUTO_HIDE_HUD);
-        MAIN.removeCallbacks(LISTEN_WATCHDOG);
-        removeOverlayWindowOnly();
-        try {
-            MainActivity.nativeSetVoiceHud(false, "", "");
-        } catch (Throwable ignored) { }
+        MainActivity.nativeSetVoiceHud(false, false, "", "");
+        hideOverlayHud();
     }
 }

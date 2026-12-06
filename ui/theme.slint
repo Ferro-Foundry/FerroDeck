@@ -1,0 +1,269 @@
+import "../assets/fonts/Inter-Regular.ttf";
+import "../assets/fonts/Inter-Medium.ttf";
+import "../assets/fonts/Inter-SemiBold.ttf";
+import "../assets/fonts/InterDisplay-Bold.ttf";
+import "../assets/fonts/Antonio-Light.ttf";
+import "../assets/fonts/Bahnschrift.ttf";
+import "../assets/fonts/VarelaRound-Regular.ttf";
+
+export struct AppItem {
+    key: string,
+    pkg: string,
+    label: string,
+    icon: image,
+    row: int,
+    other: bool,
+    hidden: bool,
+    special: bool,
+}
+
+export struct CwItem {
+    key: string,
+    title: string,
+    sub: string,
+    badge: string,
+}
+
+export struct WidgetCard {
+    id: string,
+    header: string,
+    badge: string,
+    title: string,
+    line1: string,
+    line2: string,
+    accent: color,
+}
+
+export struct DetailRow {
+    title: string,
+    sub: string,
+    tag: string,
+    action: string,
+}
+
+export struct WifiNetItem {
+    ssid: string,
+    security: string,
+    connected: bool,
+    saved: bool,
+    secured: bool,
+    bars: int,
+}
+
+export struct BtDeviceItem {
+    address: string,
+    name: string,
+    status: string,
+    kind: string,
+    paired: bool,
+    connected: bool,
+}
+
+export struct SearchTitleItem {
+    title: string,
+    kind: string,
+    year: string,
+    rating: string,
+    overview: string,
+    offer-label: string,
+    offer-pkg: string,
+    offer-link: string,
+}
+
+export struct WeatherHourItem {
+    time: string,
+    temp: string,
+    desc: string,
+}
+
+export struct WeatherDayItem {
+    day: string,
+    min-temp: string,
+    max-temp: string,
+    desc: string,
+}
+
+export struct InputDeviceItem {
+    key: string,
+    id: string,
+    label: string,
+    kind: string,
+    connected: bool,
+    hidden: bool,
+}
+
+export struct ProfileItem {
+    id: string,
+    name: string,
+    emoji: string,
+    accent: color,
+    active: bool,
+}
+
+export struct SettingRowItem {
+    key: string,
+    title: string,
+    subtitle: string,
+    value: string,
+    kind: string, // "toggle", "action", "submenu", "info"
+}
+
+export global Theme {
+    out property <color> bg-base: #07080d;
+    out property <color> glass-fill: #181a2499;
+    out property <color> glass-fill-clear: #181a2436;
+    out property <color> glass-fill-focus: #ffffff44;
+    out property <color> glass-rim: #ffffff36;
+    out property <color> focus-ring: #ffffffff;
+    out property <color> accent-blue: #38bdf8;
+    out property <color> accent-green: #34d399;
+    out property <color> accent-amber: #fbbf24;
+    out property <color> accent-rose: #f87171;
+    out property <color> text-primary: #ffffff;
+    out property <color> text-secondary: #ffffffb8;
+    out property <color> text-muted: #ffffff78;
+
+    out property <string> font-regular: "Inter";
+    out property <string> font-display: "Inter Display";
+    out property <string> font-clock: "Antonio Light";
+    out property <string> font-clock-duo: "Bahnschrift";
+    out property <string> font-clock-rounded: "Varela Round";
+}
+
+export global Store {
+    // Active screen overlay: "home", "other_apps", "control_center", "search",
+    // "weather", "recents", "inputs", "profiles", "settings", "setup", "detail", "app_menu", "key_capture"
+    in-out property <string> screen: "home";
+    in-out property <bool> ambient-mode: false;
+
+    // Focus tracking driven cleanly by Rust/DPAD + Touch
+    // home sections: 0=status_bar, 1=cw_shelf, 2=dock, 3=dashboard
+    in-out property <int> home-section: 2;
+    in-out property <int> focus-idx: 0;
+    in-out property <int> cc-focus-idx: 0;
+    in-out property <int> modal-focus-idx: 0;
+    in-out property <int> settings-cat-idx: 0;
+    in-out property <bool> settings-in-rows: false;
+    in-out property <int> settings-row-idx: 0;
+    in-out property <int> setup-step: 0;
+
+    // Textures pushed from Java/Rust
+    in-out property <image> bg-image;
+    in-out property <image> fg-image;
+    in-out property <image> glass-backdrop;
+
+    // Appearance & clock state
+    in-out property <string> look-mode: "scenes";
+    in-out property <string> active-scene: "night";
+    in-out property <string> clock-style: "duo";
+    in-out property <string> clock-align: "dynamic";
+    in-out property <bool> clock-24h: true;
+    in-out property <string> time-text: "12:00";
+    in-out property <string> date-text: "Saturday, Dec 6";
+    in-out property <int> dock-scale-pct: 100;
+    in-out property <int> dock-rows: 1;
+    in-out property <bool> dashboard-enabled: true;
+    in-out property <bool> setup-done: true;
+    in-out property <string> version-text: "2.3.0";
+
+    // Status bar & Profile telemetry
+    in-out property <string> wifi-status: "Wi-Fi";
+    in-out property <bool> has-ethernet: false;
+    in-out property <string> weather-temp: "--°";
+    in-out property <string> weather-city: "";
+    in-out property <string> weather-desc: "";
+    in-out property <string> profile-name: "Home";
+    in-out property <string> profile-emoji: "🏠";
+
+    // Apps & Continue Watching & Dashboard
+    in-out property <[AppItem]> dock-row0: [];
+    in-out property <[AppItem]> dock-row1: [];
+    in-out property <[AppItem]> dock-row2: [];
+    in-out property <[AppItem]> other-apps: [];
+    in-out property <[AppItem]> hidden-apps: [];
+    in-out property <[CwItem]> cw-items: [];
+    in-out property <[WidgetCard]> widgets: [];
+
+    // Selected App Context Menu
+    in-out property <string> menu-app-key: "";
+    in-out property <string> menu-app-label: "";
+    in-out property <bool> menu-app-in-other: false;
+
+    // Dashboard Detail Modal
+    in-out property <string> detail-id: "";
+    in-out property <string> detail-title: "";
+    in-out property <[DetailRow]> detail-rows: [];
+
+    // Control Center (with Inline iOS Wi-Fi, Bluetooth, Audio sub-views)
+    in-out property <string> cc-view: "grid"; // "grid", "wifi", "bluetooth", "audio"
+    in-out property <bool> cc-wifi-enabled: true;
+    in-out property <string> cc-wifi-status: "Connected";
+    in-out property <int> cc-wifi-bars: 3;
+    in-out property <bool> cc-bt-enabled: true;
+    in-out property <string> cc-bt-status: "On";
+    in-out property <bool> cc-bt-discovering: false;
+    in-out property <string> cc-mem-text: "";
+    in-out property <int> cc-mem-pct: 40;
+    in-out property <bool> cc-dnd-on: false;
+    in-out property <int> cc-vol-val: 8;
+    in-out property <int> cc-vol-max: 15;
+    in-out property <bool> cc-vol-muted: false;
+    in-out property <string> cc-audio-output: "TV / HDMI Speakers";
+    in-out property <string> cc-sleep-text: "Off";
+    in-out property <bool> cc-caffeine-on: false;
+    in-out property <bool> cc-transparent: false;
+    in-out property <string> cc-notice: "";
+    in-out property <string> cc-wifi-pwd-ssid: "";
+    in-out property <string> cc-wifi-pwd-input: "";
+    in-out property <[WifiNetItem]> cc-wifi-nets: [];
+    in-out property <[BtDeviceItem]> cc-bt-devices: [];
+
+    // Search
+    in-out property <string> search-query: "";
+    in-out property <[string]> search-recent: [];
+    in-out property <[AppItem]> search-apps: [];
+    in-out property <[SearchTitleItem]> search-titles: [];
+
+    // Weather 5-day
+    in-out property <string> wx-place: "Weather";
+    in-out property <string> wx-temp: "--°";
+    in-out property <string> wx-desc: "";
+    in-out property <string> wx-high-low: "";
+    in-out property <string> wx-unit: "°C";
+    in-out property <[WeatherHourItem]> wx-hours: [];
+    in-out property <[WeatherDayItem]> wx-days: [];
+
+    // Recents, Inputs, Profiles
+    in-out property <[AppItem]> recent-apps: [];
+    in-out property <[InputDeviceItem]> tv-inputs: [];
+    in-out property <[ProfileItem]> profiles: [];
+
+    // Settings
+    in-out property <[string]> settings-cats: [
+        "Appearance & Scenes",
+        "Weather & Location",
+        "Apps & Dock",
+        "People & Profiles",
+        "Control Center",
+        "Button Mapper",
+        "Quick Settings",
+        "Language",
+        "Advanced & ADB",
+        "Updates",
+        "About"
+    ];
+    in-out property <[SettingRowItem]> settings-rows: [];
+    in-out property <string> settings-status-msg: "";
+
+    // Voice Assistant HUD & Toast
+    in-out property <bool> voice-visible: false;
+    in-out property <bool> voice-listening: false;
+    in-out property <float> voice-level: 0.2;
+    in-out property <string> voice-title: "";
+    in-out property <string> voice-body: "";
+    in-out property <string> toast-text: "";
+
+    // Unified action callback into Rust
+    callback dispatch(string /* cmd */, string /* arg1 */, string /* arg2 */);
+    callback set-focus(int /* section */, int /* idx */);
+}

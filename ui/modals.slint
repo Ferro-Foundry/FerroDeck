@@ -1,0 +1,676 @@
+import { ScrollView } from "std-widgets.slint";
+import { Theme, Store, AppItem, DetailRow, SearchTitleItem, WeatherHourItem, WeatherDayItem, InputDeviceItem, ProfileItem } from "theme.slint";
+import { LiquidGlassPanel, GlassPillButton, AppTileCard } from "components.slint";
+
+export component OtherAppsModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #04060acc;
+
+    TouchArea { clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+
+    LiquidGlassPanel {
+        x: 42px;
+        y: 28px;
+        width: parent.width - 84px;
+        height: parent.height - 56px;
+        corner-radius: 24px;
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: "Other Apps";
+                    font-family: Theme.font-display;
+                    font-weight: 700;
+                    font-size: 20px;
+                    color: #ffffff;
+                }
+                GlassPillButton {
+                    width: 84px;
+                    height: 32px;
+                    label: "Close";
+                    clicked => { Store.dispatch("dismiss_modal", "", ""); }
+                }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                Rectangle {
+                    width: 100%;
+                    height: max(180px, floor((Store.other-apps.length + 4) / 5.0) * 118px);
+                    for app[i] in Store.other-apps : AppTileCard {
+                        x: mod(i, 5) * 162px;
+                        y: floor(i / 5.0) * 118px;
+                        item: app;
+                        card-width: 146px;
+                        card-height: 86px;
+                        focused: Store.modal-focus-idx == i;
+                        clicked => { Store.dispatch("launch_app", app.key, ""); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component AppMenuModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #04060ac4;
+
+    TouchArea { clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+
+    LiquidGlassPanel {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 440px;
+        height: 416px;
+        corner-radius: 22px;
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+            Text {
+                text: Store.menu-app-label;
+                font-family: Theme.font-display;
+                font-weight: 700;
+                font-size: 18px;
+                color: #ffffff;
+            }
+            GlassPillButton {
+                height: 36px;
+                label: "Launch App";
+                focused: Store.modal-focus-idx == 0;
+                clicked => { Store.dispatch("launch_app", Store.menu-app-key, ""); Store.dispatch("dismiss_modal", "", ""); }
+            }
+            GlassPillButton {
+                height: 36px;
+                label: Store.menu-app-in-other ? "Move to Home Dock" : "Move to Other Apps";
+                focused: Store.modal-focus-idx == 1;
+                clicked => {
+                    Store.dispatch("app_action", Store.menu-app-key, Store.menu-app-in-other ? "move_dock" : "move_other");
+                    Store.dispatch("dismiss_modal", "", "");
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Move Earlier";
+                    focused: Store.modal-focus-idx == 2;
+                    clicked => { Store.dispatch("app_action", Store.menu-app-key, "reorder:-1"); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Move Later";
+                    focused: Store.modal-focus-idx == 3;
+                    clicked => { Store.dispatch("app_action", Store.menu-app-key, "reorder:1"); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Row 1";
+                    clicked => { Store.dispatch("app_action", Store.menu-app-key, "move_row:0"); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Row 2";
+                    clicked => { Store.dispatch("app_action", Store.menu-app-key, "move_row:1"); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 34px;
+                    label: "Row 3";
+                    clicked => { Store.dispatch("app_action", Store.menu-app-key, "move_row:2"); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 36px;
+                    label: "Pick Icon File";
+                    focused: Store.modal-focus-idx == 4;
+                    clicked => { Store.dispatch("app_action", Store.menu-app-key, "pick_icon_gallery"); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 36px;
+                    label: "Reset Icon";
+                    focused: Store.modal-focus-idx == 5;
+                    clicked => { Store.dispatch("app_action", Store.menu-app-key, "reset_icon"); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 36px;
+                    label: "Hide App";
+                    focused: Store.modal-focus-idx == 6;
+                    clicked => { Store.dispatch("app_action", Store.menu-app-key, "hide"); Store.dispatch("dismiss_modal", "", ""); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 36px;
+                    label: "App Info";
+                    focused: Store.modal-focus-idx == 7;
+                    clicked => { Store.dispatch("app_action", Store.menu-app-key, "info"); }
+                }
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 36px;
+                    label: "Uninstall";
+                    accent: Theme.accent-rose;
+                    focused: Store.modal-focus-idx == 8;
+                    clicked => { Store.dispatch("app_action", Store.menu-app-key, "uninstall"); }
+                }
+            }
+        }
+    }
+}
+
+export component SearchModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #04060acc;
+
+    TouchArea { clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+
+    LiquidGlassPanel {
+        x: 42px;
+        y: 24px;
+        width: parent.width - 84px;
+        height: parent.height - 48px;
+        corner-radius: 24px;
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 10px;
+                GlassPillButton {
+                    horizontal-stretch: 1;
+                    height: 44px;
+                    radius: 22px;
+                    label: Store.search-query == "" ? "🔍  Press OK to type search (movies, shows, apps)…" : "🔍  " + Store.search-query;
+                    focused: Store.modal-focus-idx == 0;
+                    clicked => { Store.dispatch("prompt_text", "search", "Search FerroDeck|" + Store.search-query + "|0"); }
+                }
+                GlassPillButton {
+                    width: 118px;
+                    height: 44px;
+                    radius: 22px;
+                    label: "🎙 Dictate";
+                    active: true;
+                    focused: Store.modal-focus-idx == 1;
+                    clicked => { Store.dispatch("open_voice", "", ""); }
+                }
+                GlassPillButton {
+                    width: 82px;
+                    height: 44px;
+                    radius: 22px;
+                    label: "Close";
+                    clicked => { Store.dispatch("dismiss_modal", "", ""); }
+                }
+            }
+
+            if Store.search-recent.length > 0 && Store.search-query == "" : HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for rq[i] in Store.search-recent : GlassPillButton {
+                    height: 32px;
+                    radius: 16px;
+                    label: rq;
+                    clicked => {
+                        Store.search-query = rq;
+                        Store.dispatch("search_query", rq, "all");
+                    }
+                }
+            }
+
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 10px;
+                    if Store.search-apps.length > 0 : Text {
+                        text: "INSTALLED APPS";
+                        font-size: 10.5px;
+                        font-weight: 700;
+                        color: #ffffffaa;
+                    }
+                    if Store.search-apps.length > 0 : HorizontalLayout {
+                        spacing: 10px;
+                        alignment: start;
+                        for sa[i] in Store.search-apps : GlassPillButton {
+                            height: 36px;
+                            label: sa.label;
+                            focused: Store.modal-focus-idx == i + 2;
+                            clicked => { Store.dispatch("launch_app", sa.key, ""); }
+                        }
+                    }
+
+                    if Store.search-titles.length > 0 : Text {
+                        text: "MOVIES & TV SHOWS (JUSTWATCH / CINEMETA)";
+                        font-size: 10.5px;
+                        font-weight: 700;
+                        color: #ffffffaa;
+                    }
+                    for st[i] in Store.search-titles : Rectangle {
+                        height: 68px;
+                        border-radius: 14px;
+                        background: (Store.modal-focus-idx == i + 10) ? #ffffffff : #ffffff1c;
+                        TouchArea {
+                            clicked => {
+                                Store.dispatch("search_open_offer", st.offer-pkg, st.offer-link != "" ? st.offer-link : "");
+                            }
+                        }
+                        HorizontalLayout {
+                            padding: 12px;
+                            spacing: 12px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                spacing: 2px;
+                                Text {
+                                    text: st.title + (st.year != "" ? " (\{st.year})" : "") + (st.rating != "" ? "  ★ \{st.rating}" : "");
+                                    font-weight: 700;
+                                    font-size: 14px;
+                                    color: (Store.modal-focus-idx == i + 10) ? #101218 : #ffffff;
+                                    overflow: elide;
+                                }
+                                Text {
+                                    text: st.overview != "" ? st.overview : st.kind;
+                                    font-size: 11px;
+                                    color: (Store.modal-focus-idx == i + 10) ? #101218aa : #ffffffaa;
+                                    overflow: elide;
+                                }
+                            }
+                            if st.offer-label != "" : GlassPillButton {
+                                width: 150px;
+                                height: 34px;
+                                label: st.offer-label;
+                                active: true;
+                                clicked => { Store.dispatch("search_open_offer", st.offer-pkg, st.offer-link); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component WeatherModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #04060acc;
+
+    TouchArea { clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+
+    LiquidGlassPanel {
+        x: 68px;
+        y: 34px;
+        width: parent.width - 136px;
+        height: parent.height - 68px;
+        corner-radius: 26px;
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            HorizontalLayout {
+                alignment: space-between;
+                VerticalLayout {
+                    Text {
+                        text: Store.wx-place;
+                        font-family: Theme.font-display;
+                        font-weight: 700;
+                        font-size: 24px;
+                        color: #ffffff;
+                    }
+                    Text {
+                        text: "\{Store.wx-temp}  ·  \{Store.wx-desc}  ·  \{Store.wx-high-low}";
+                        font-size: 14px;
+                        color: #ffffffcc;
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    GlassPillButton {
+                        width: 100px;
+                        height: 36px;
+                        label: "Unit: " + Store.wx-unit;
+                        focused: Store.modal-focus-idx == 0;
+                        clicked => { Store.dispatch("weather_toggle_unit", "", ""); }
+                    }
+                    GlassPillButton {
+                        width: 118px;
+                        height: 36px;
+                        label: "Search City";
+                        focused: Store.modal-focus-idx == 1;
+                        clicked => { Store.dispatch("prompt_text", "weather_city", "Enter City Name||0"); }
+                    }
+                    GlassPillButton {
+                        width: 82px;
+                        height: 36px;
+                        label: "Close";
+                        clicked => { Store.dispatch("dismiss_modal", "", ""); }
+                    }
+                }
+            }
+
+            Text {
+                text: "HOURLY FORECAST";
+                font-size: 10.5px;
+                font-weight: 700;
+                color: #ffffffaa;
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                for hr in Store.wx-hours : LiquidGlassPanel {
+                    height: 80px;
+                    horizontal-stretch: 1;
+                    corner-radius: 14px;
+                    VerticalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Text { text: hr.time; font-size: 11px; color: #ffffffaa; horizontal-alignment: center; }
+                        Text { text: hr.temp; font-size: 16px; font-weight: 700; color: #ffffff; horizontal-alignment: center; }
+                        Text { text: hr.desc; font-size: 9.5px; color: #ffffff99; horizontal-alignment: center; overflow: elide; }
+                    }
+                }
+            }
+
+            Text {
+                text: "5-DAY FORECAST";
+                font-size: 10.5px;
+                font-weight: 700;
+                color: #ffffffaa;
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 6px;
+                    for dy in Store.wx-days : Rectangle {
+                        height: 44px;
+                        border-radius: 12px;
+                        background: #ffffff1a;
+                        HorizontalLayout {
+                            padding-left: 16px;
+                            padding-right: 16px;
+                            Text { width: 120px; text: dy.day; font-weight: 600; font-size: 13.5px; color: #ffffff; vertical-alignment: center; }
+                            Text { horizontal-stretch: 1; text: dy.desc; font-size: 12px; color: #ffffffbb; vertical-alignment: center; }
+                            Text { width: 110px; text: "\{dy.min-temp}  →  \{dy.max-temp}"; font-weight: 700; font-size: 13px; color: Theme.accent-amber; vertical-alignment: center; horizontal-alignment: right; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component UtilityModals inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #04060acc;
+
+    TouchArea { clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+
+    // DASHBOARD DETAIL
+    if Store.screen == "detail" : LiquidGlassPanel {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 620px;
+        height: 420px;
+        corner-radius: 24px;
+        TouchArea { }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 10px;
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: Store.detail-title; font-family: Theme.font-display; font-weight: 700; font-size: 20px; color: #ffffff; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    if Store.detail-id == "notes" : GlassPillButton {
+                        width: 100px; height: 32px; label: "+ Add Note";
+                        clicked => { Store.dispatch("prompt_text", "add_note", "Add Shared Note Item||0"); }
+                    }
+                    if Store.detail-id == "calendar" : GlassPillButton {
+                        width: 110px; height: 32px; label: "+ Add Event";
+                        clicked => { Store.dispatch("prompt_text", "add_cal", "New Calendar Event Title||0"); }
+                    }
+                    GlassPillButton { width: 76px; height: 32px; label: "Close"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+                }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 6px;
+                    for row[i] in Store.detail-rows : Rectangle {
+                        height: 50px;
+                        border-radius: 12px;
+                        background: (Store.modal-focus-idx == i) ? #ffffffff : #ffffff1c;
+                        TouchArea {
+                            clicked => {
+                                if (row.action != "") { Store.dispatch("dash_detail_action", row.action, ""); }
+                            }
+                        }
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            VerticalLayout {
+                                horizontal-stretch: 1;
+                                alignment: center;
+                                Text { text: row.title; font-weight: 600; font-size: 13px; color: (Store.modal-focus-idx == i) ? #101218 : #ffffff; overflow: elide; }
+                                if row.sub != "" : Text { text: row.sub; font-size: 11px; color: (Store.modal-focus-idx == i) ? #101218aa : #ffffff99; overflow: elide; }
+                            }
+                            if row.tag != "" : Text { text: row.tag; font-weight: 700; font-size: 11px; color: Theme.accent-green; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // RECENT APPS SWITCHER
+    if Store.screen == "recents" : LiquidGlassPanel {
+        x: 60px; y: 74px;
+        width: parent.width - 120px; height: parent.height - 148px;
+        corner-radius: 24px;
+        TouchArea { }
+        VerticalLayout {
+            padding: 20px; spacing: 12px;
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Recent Apps & Memory Switcher"; font-family: Theme.font-display; font-weight: 700; font-size: 20px; color: #ffffff; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    GlassPillButton { width: 126px; height: 34px; label: "⚡ Clean All"; accent: Theme.accent-green; active: true; clicked => { Store.dispatch("recents_close_all", "", ""); } }
+                    GlassPillButton { width: 78px; height: 34px; label: "Close"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+                }
+            }
+            if Store.recent-apps.length == 0 : Text {
+                text: "No background apps tracked yet.";
+                color: #ffffffaa; font-size: 14px; horizontal-alignment: center;
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 8px;
+                    for ra[i] in Store.recent-apps : Rectangle {
+                        height: 54px; border-radius: 14px;
+                        background: (Store.modal-focus-idx == i) ? #ffffffff : #ffffff1c;
+                        HorizontalLayout {
+                            padding-left: 14px; padding-right: 12px; spacing: 12px;
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                TouchArea {
+                                    width: 100%; height: 100%;
+                                    clicked => { Store.dispatch("launch_app", ra.key, ""); Store.dispatch("dismiss_modal", "", ""); }
+                                }
+                                Text {
+                                    width: 100%; height: 100%;
+                                    text: ra.label; font-weight: 600; font-size: 14px;
+                                    vertical-alignment: center;
+                                    color: (Store.modal-focus-idx == i) ? #101218 : #ffffff;
+                                }
+                            }
+                            GlassPillButton { width: 96px; height: 32px; label: "Force Stop"; accent: Theme.accent-rose; clicked => { Store.dispatch("recents_close_one", ra.pkg, ""); } }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // TV INPUTS PICKER
+    if Store.screen == "inputs" : LiquidGlassPanel {
+        x: (parent.width - self.width) / 2; y: 62px;
+        width: 560px; height: parent.height - 124px;
+        corner-radius: 24px;
+        TouchArea { }
+        VerticalLayout {
+            padding: 20px; spacing: 12px;
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "TV Inputs (HDMI / AV / Tuner)"; font-family: Theme.font-display; font-weight: 700; font-size: 20px; color: #ffffff; }
+                GlassPillButton { width: 78px; height: 34px; label: "Close"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+            }
+            ScrollView {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    spacing: 8px;
+                    for inp[i] in Store.tv-inputs : Rectangle {
+                        height: 52px; border-radius: 14px;
+                        background: (Store.modal-focus-idx == i) ? #ffffffff : #ffffff1c;
+                        TouchArea { clicked => { Store.dispatch("input_switch", inp.key, ""); } }
+                        HorizontalLayout {
+                            padding-left: 16px; padding-right: 16px;
+                            Text { horizontal-stretch: 1; text: inp.label; font-weight: 600; font-size: 14px; vertical-alignment: center; color: (Store.modal-focus-idx == i) ? #101218 : #ffffff; }
+                            Text { text: inp.connected ? "● Active" : inp.kind; font-size: 11.5px; vertical-alignment: center; color: inp.connected ? Theme.accent-green : #ffffff99; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // WHO'S WATCHING PROFILES PICKER
+    if Store.screen == "profiles" : LiquidGlassPanel {
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        width: 580px; height: 320px;
+        corner-radius: 26px;
+        TouchArea { }
+        VerticalLayout {
+            padding: 24px; spacing: 18px;
+            HorizontalLayout {
+                alignment: space-between;
+                Text { text: "Who's Watching?"; font-family: Theme.font-display; font-weight: 700; font-size: 22px; color: #ffffff; }
+                HorizontalLayout {
+                    spacing: 8px;
+                    if Store.profiles.length < 3 : GlassPillButton {
+                        width: 116px; height: 34px; label: "+ Add Profile";
+                        clicked => { Store.dispatch("prompt_text", "new_profile", "New Profile Name||0"); }
+                    }
+                    GlassPillButton { width: 78px; height: 34px; label: "Done"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+                }
+            }
+            HorizontalLayout {
+                spacing: 20px;
+                alignment: center;
+                for pr[i] in Store.profiles : Rectangle {
+                    width: 136px; height: 158px;
+                    border-radius: 20px;
+                    background: (Store.modal-focus-idx == i) ? #ffffff30 : #ffffff12;
+                    border-width: pr.active ? 2px : 1px;
+                    border-color: pr.active ? Theme.accent-blue : #ffffff2c;
+                    TouchArea { clicked => { Store.dispatch("profile_switch", pr.id, ""); Store.dispatch("dismiss_modal", "", ""); } }
+                    VerticalLayout {
+                        alignment: center; spacing: 10px;
+                        Rectangle {
+                            width: 78px; height: 78px; border-radius: 39px;
+                            background: pr.accent;
+                            Text { text: pr.emoji; font-size: 36px; horizontal-alignment: center; vertical-alignment: center; }
+                        }
+                        Text { text: pr.name; font-weight: 700; font-size: 14px; color: #ffffff; horizontal-alignment: center; }
+                    }
+                }
+            }
+        }
+    }
+}
+
+export component VoiceHudOverlay inherits Rectangle {
+    x: (parent.width - self.width) / 2;
+    y: parent.height - self.height - 28px;
+    width: 560px;
+    height: 92px;
+
+    LiquidGlassPanel {
+        width: 100%;
+        height: 100%;
+        corner-radius: 24px;
+        active: Store.voice-listening;
+
+        HorizontalLayout {
+            padding-left: 20px;
+            padding-right: 20px;
+            spacing: 14px;
+
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: 24px;
+                background: Store.voice-listening ? Theme.accent-blue : #ffffff28;
+                Text {
+                    text: "🎙";
+                    font-size: 22px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+
+            VerticalLayout {
+                horizontal-stretch: 1;
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: Store.voice-title;
+                    font-family: Theme.font-display;
+                    font-weight: 700;
+                    font-size: 15px;
+                    color: #ffffff;
+                    overflow: elide;
+                }
+                if Store.voice-body != "" : Text {
+                    text: Store.voice-body;
+                    font-size: 12px;
+                    color: #ffffffd4;
+                    overflow: elide;
+                }
+            }
+
+            if Store.voice-listening : HorizontalLayout {
+                spacing: 4px;
+                alignment: center;
+                Rectangle { width: 5px; height: 14px + Store.voice-level * 22px; border-radius: 3px; background: Theme.accent-blue; animate height { duration: 90ms; } }
+                Rectangle { width: 5px; height: 22px + Store.voice-level * 28px; border-radius: 3px; background: #ffffff; animate height { duration: 90ms; } }
+                Rectangle { width: 5px; height: 14px + Store.voice-level * 22px; border-radius: 3px; background: Theme.accent-blue; animate height { duration: 90ms; } }
+            }
+        }
+    }
+}

@@ -1,0 +1,54 @@
+import { Theme, Store } from "theme.slint";
+import { HomeScreen } from "home.slint";
+import { ControlCenterOverlay } from "control_center.slint";
+import { OtherAppsModal, AppMenuModal, SearchModal, WeatherModal, UtilityModals, VoiceHudOverlay } from "modals.slint";
+import { SettingsModal, SetupWizardModal } from "settings_and_setup.slint";
+
+export { Store }
+
+export component MainWindow inherits Window {
+    title: "FerroDeck";
+    no-frame: true;
+    full-screen: true;
+    background: Theme.bg-base;
+
+    // Base Apple tvOS Home Screen (Depth Scenes + Clock + Dock + Dashboard)
+    HomeScreen {
+        width: 100%;
+        height: 100%;
+    }
+
+    // Floating Modal Screens & Drawers
+    if Store.screen == "other_apps" : OtherAppsModal { }
+    if Store.screen == "app_menu" : AppMenuModal { }
+    if Store.screen == "search" : SearchModal { }
+    if Store.screen == "weather" : WeatherModal { }
+    if Store.screen == "detail" || Store.screen == "recents" || Store.screen == "inputs" || Store.screen == "profiles" : UtilityModals { }
+    if Store.screen == "control_center" : ControlCenterOverlay { }
+    if Store.screen == "settings" : SettingsModal { }
+    if Store.screen == "setup" || !Store.setup-done : SetupWizardModal { }
+
+    // Voice Assistant Liquid Glass HUD
+    if Store.voice-visible : VoiceHudOverlay { }
+
+    // Non-blocking Toast Pill
+    if Store.toast-text != "" : Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: 26px;
+        width: 400px;
+        height: 36px;
+        border-radius: 18px;
+        background: #141822eb;
+        border-width: 1px;
+        border-color: #ffffff40;
+        Text {
+            text: Store.toast-text;
+            font-family: Theme.font-regular;
+            font-weight: 600;
+            font-size: 12.5px;
+            color: #ffffff;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

@@ -1,0 +1,184 @@
+import { Theme, Store, AppItem } from "theme.slint";
+
+export component LiquidGlassPanel inherits Rectangle {
+    in property <length> corner-radius: 20px;
+    in property <bool> transparent-mode: Store.cc-transparent;
+    in property <bool> focused: false;
+    in property <bool> active: false;
+
+    clip: true;
+    border-radius: root.corner-radius;
+    background: root.focused ? #ffffff42
+              : root.active ? #38bdf84a
+              : (root.transparent-mode ? #1012183a : #141620cc);
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused ? #ffffffff : #ffffff3a;
+    drop-shadow-blur: root.focused ? 24px : 12px;
+    drop-shadow-color: root.focused ? #ffffff55 : #00000066;
+
+    animate background { duration: 150ms; easing: ease-out; }
+    animate border-color { duration: 150ms; easing: ease-out; }
+
+    // Top specular glass highlight rim
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height * 0.48;
+        background: @linear-gradient(180deg, #ffffff24 0%, #ffffff05 65%, #00000000 100%);
+    }
+
+    @children
+}
+
+export component GlassPillButton inherits Rectangle {
+    in property <string> label: "";
+    in property <string> sublabel: "";
+    in property <bool> focused: false;
+    in property <bool> active: false;
+    in property <color> accent: Theme.accent-blue;
+    in property <length> radius: 16px;
+    callback clicked();
+
+    height: sublabel == "" ? 42px : 58px;
+    clip: true;
+    border-radius: root.radius;
+    background: root.focused ? #ffffffff
+              : root.active ? root.accent.with-alpha(0.32)
+              : #ffffff24;
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused ? #ffffffff : (root.active ? root.accent : #ffffff33);
+
+    animate background { duration: 140ms; easing: ease-out; }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        alignment: center;
+        spacing: 2px;
+
+        Text {
+            text: root.label;
+            font-family: Theme.font-regular;
+            font-weight: 600;
+            font-size: 14px;
+            color: root.focused ? #101218 : #ffffff;
+            overflow: elide;
+        }
+        if root.sublabel != "" : Text {
+            text: root.sublabel;
+            font-family: Theme.font-regular;
+            font-size: 11px;
+            color: root.focused ? #101218aa : #ffffffb8;
+            overflow: elide;
+        }
+    }
+}
+
+export component StatusPillChip inherits Rectangle {
+    in property <string> text: "";
+    in property <string> badge: "";
+    in property <bool> focused: false;
+    in property <bool> accent-mic: false;
+    callback clicked();
+
+    height: 36px;
+    clip: true;
+    border-radius: 18px;
+    background: root.focused ? #ffffffff : (root.accent-mic ? #38bdf844 : #12141c66);
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused ? #ffffffff : (root.accent-mic ? #38bdf899 : #ffffff3a);
+
+    animate background { duration: 140ms; easing: ease-out; }
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 14px;
+        spacing: 7px;
+        alignment: center;
+
+        if root.badge != "" : Text {
+            text: root.badge;
+            font-size: 14px;
+            vertical-alignment: center;
+            color: root.focused ? #101218 : #ffffff;
+        }
+        if root.text != "" : Text {
+            text: root.text;
+            font-family: Theme.font-regular;
+            font-weight: 600;
+            font-size: 13px;
+            vertical-alignment: center;
+            color: root.focused ? #101218 : #ffffff;
+        }
+    }
+}
+
+export component AppTileCard inherits Rectangle {
+    in property <AppItem> item;
+    in property <bool> focused: false;
+    in property <length> card-width: 172px;
+    in property <length> card-height: 104px;
+    callback clicked();
+
+    width: root.card-width;
+    height: root.card-height + 24px;
+
+    TouchArea {
+        clicked => { root.clicked(); }
+    }
+
+    VerticalLayout {
+        spacing: 5px;
+        alignment: start;
+
+        Rectangle {
+            width: root.card-width;
+            height: root.card-height;
+            border-radius: 16px;
+            clip: true;
+            background: #14182248;
+            border-width: root.focused ? 3px : 1px;
+            border-color: root.focused ? #ffffffff : #ffffff30;
+            drop-shadow-blur: root.focused ? 26px : 10px;
+            drop-shadow-color: root.focused ? #ffffff66 : #00000055;
+
+            animate border-width { duration: 120ms; }
+
+            Image {
+                width: 100%;
+                height: 100%;
+                source: root.item.icon;
+                image-fit: cover;
+            }
+
+            // Specular top bevel on focused card
+            if root.focused : Rectangle {
+                x: 0;
+                y: 0;
+                width: 100%;
+                height: 36%;
+                background: @linear-gradient(180deg, #ffffff32 0%, #ffffff00 100%);
+            }
+        }
+
+        Text {
+            text: root.item.label;
+            font-family: Theme.font-regular;
+            font-weight: root.focused ? 700 : 500;
+            font-size: 12px;
+            horizontal-alignment: center;
+            color: root.focused ? #ffffff : #ffffffcc;
+            overflow: elide;
+            height: 18px;
+        }
+    }
+}
