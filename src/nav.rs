@@ -143,7 +143,7 @@ fn handle_back(ui: &MainWindow, send_java: &dyn Fn(&str, &str, &str)) {
     let screen = store.get_screen().to_string();
     match screen.as_str() {
         "home" => {
-            let dock_len = visible_dock_apps(st).len() as i32;
+            let dock_len = store.get_dock_row0().row_count() as i32;
             if store.get_home_section() == 3 || (store.get_home_section() == 2 && store.get_focus_idx() == 902) {
                 store.set_home_section(2);
                 store.set_focus_idx(if dock_len > 0 { dock_len - 1 } else { 901 });
