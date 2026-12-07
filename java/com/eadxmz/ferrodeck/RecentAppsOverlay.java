@@ -138,7 +138,7 @@ public final class RecentAppsOverlay {
                 try { LocalAdb.execShellOutput(c, "am force-stop " + pkg); } catch (Throwable ignored) { }
             });
         } else if (PowerService.instance != null) {
-            PowerService.closeApps(c, java.util.Collections.singletonList(pkg), null);
+            PowerService.forceStop(c, java.util.Collections.singletonList(pkg), null);
         }
     }
 }

@@ -750,6 +750,18 @@ public final class Scenes {
         return I18n.resourceString(c, R.string.text_align_center);
     }
 
+    public static String getClockPos(Context c) {
+        if (!isScenesLook(c)) return getClassicClockPos(c);
+        if (isCustomWallpaperSelected(c)) return getCustomClockPos(c);
+        return getDefaultClockPos(c);
+    }
+
+    public static void setClockPos(Context c, String pos) {
+        if (!isScenesLook(c)) setClassicClockPos(c, pos);
+        else if (isCustomWallpaperSelected(c)) setCustomClockPos(c, pos);
+        else setDefaultClockPos(c, pos);
+    }
+
     /** Returns false if trying to disable the last remaining active scene. */
     public static boolean toggleScene(Context c, String id) {
         List<String> enabled = new ArrayList<>(getEnabledSceneIds(c));

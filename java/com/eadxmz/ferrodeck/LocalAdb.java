@@ -249,6 +249,11 @@ final class LocalAdb {
         return c.getSharedPreferences("adb_state", Context.MODE_PRIVATE).getBoolean("paired", false);
     }
 
+    static boolean isPairedOrConnected(Context c) {
+        if (c == null) return false;
+        return isPaired(c) || portReachable;
+    }
+
     static void setPairedPublic(Context c, boolean val) {
         setPaired(c, val);
     }

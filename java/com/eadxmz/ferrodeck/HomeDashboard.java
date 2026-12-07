@@ -915,8 +915,12 @@ public final class HomeDashboard {
                     o.put("title", I18n.resourceString(c, R.string.cinema_loading));
                 } else {
                     NowInCinemas.Film f = films.get(0);
+                    String dDate = NowInCinemas.displayDate(c, f);
+                    String rate = f.rating > 0 ? String.format(Locale.US, "★ %.1f", f.rating) : "";
+                    String sub = (!dDate.isEmpty() && !rate.isEmpty()) ? (dDate + " · " + rate)
+                            : (!dDate.isEmpty() ? dDate : rate);
                     o.put("title", f.title);
-                    o.put("line1", f.genres != null ? f.genres : "");
+                    o.put("line1", sub);
                     o.put("poster_url", f.poster != null ? f.poster : "");
                 }
                 break;
@@ -1024,9 +1028,20 @@ public final class HomeDashboard {
                 case WIDGET_CINEMAS: {
                     List<NowInCinemas.Film> films = !sMemCinemas.isEmpty() ? sMemCinemas : NowInCinemas.cached(c);
                     for (NowInCinemas.Film f : films) {
-                        String act = (f.trailerFile != null && !f.trailerFile.isEmpty()) ? ("trailer:" + f.trailerFile)
-                                : (f.trailerUrl != null && !f.trailerUrl.isEmpty() ? ("trailer:" + f.trailerUrl) : ("search:" + f.title));
-                        rows.put(new JSONObject().put("title", f.title).put("sub", f.genres).put("action", act));
+                        java.io.File local = NowInCinemas.localTrailer(c, f);
+                        String act;
+                        if (local != null) {
+                            act = "trailer:" + android.net.Uri.fromFile(local).toString();
+                        } else if (f.youtube != null && !f.youtube.isEmpty()) {
+                            act = "yt:" + f.youtube;
+                        } else {
+                            act = "cinema_trailer:" + f.id;
+                        }
+                        String dDate = NowInCinemas.displayDate(c, f);
+                        String rate = f.rating > 0 ? String.format(Locale.US, "★ %.1f", f.rating) : "";
+                        String sub = (!dDate.isEmpty() && !rate.isEmpty()) ? (dDate + " · " + rate)
+                                : (!dDate.isEmpty() ? dDate : rate);
+                        rows.put(new JSONObject().put("title", f.title).put("sub", sub).put("action", act));
                     }
                     break;
                 }

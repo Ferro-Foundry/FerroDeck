@@ -94,6 +94,8 @@ public class MainActivity extends NativeActivity {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private static final ExecutorService WORKER = Ui.newIdlePool(3, 20L, "fd-worker");
     private static final ExecutorService ICON_EXEC = Ui.newIdlePool(2, 20L, "fd-icons");
+    final Handler handler = MAIN;
+    final ExecutorService io = WORKER;
 
     private static final Map<String, AppEntry> APPS_BY_KEY = Collections.synchronizedMap(new LinkedHashMap<>());
     private static volatile List<AppEntry> CACHED_APPS_LIST = Collections.emptyList();
@@ -281,8 +283,8 @@ public class MainActivity extends NativeActivity {
         int action = event.getAction();
         int repeat = event.getRepeatCount();
 
-        // Let ButtonMapper capture key if Settings -> Add Button is active
-        if (ButtonMapper.onActivityKeyEvent(this, event)) {
+        // Let ButtonMapper intercept or capture key if mapped or Settings -> Add Button is active
+        if (ButtonMapper.handleKeyEvent(this, event)) {
             return true;
         }
 
@@ -329,6 +331,10 @@ public class MainActivity extends NativeActivity {
 
     public void prepareForAppLaunch() {
         // Hook invoked by Search.java before external playback intent
+    }
+
+    public void noteLaunched(String pkg) {
+        RecentAppsOverlay.recordAppUsed(this, pkg);
     }
 
     public static boolean isInSetupWizard() {
@@ -723,7 +729,7 @@ public class MainActivity extends NativeActivity {
                     np.name = arg1.trim();
                     List<String> free = Profiles.freeEmojis(this, "");
                     np.emoji = free.isEmpty() ? "\uD83C\uDF1F" : free.get(0);
-                    np.color = Profiles.COLORS[ps.size() % Profiles.COLORS.length];
+                    np.color = ps.size() % Profiles.COLORS.length;
                     ps.add(np);
                     Profiles.save(this, ps);
                     Profiles.setCurrent(this, np.id);
@@ -771,6 +777,27 @@ public class MainActivity extends NativeActivity {
             MAIN.post(() -> {
                 Intent ti = new Intent(this, TrailerActivity.class).putExtra("url", u);
                 startActivity(ti);
+            });
+        } else if (action.startsWith("yt:")) {
+            String vid = action.substring(3);
+            MAIN.post(() -> Suggestions.start(this, new Intent(Intent.ACTION_VIEW,
+                    Uri.parse("https://www.youtube.com/watch?v=" + vid)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        } else if (action.startsWith("cinema_trailer:")) {
+            String filmId = action.substring(15);
+            WORKER.execute(() -> {
+                for (NowInCinemas.Film f : NowInCinemas.cached(this)) {
+                    if (filmId.equals(f.id)) {
+                        java.io.File local = NowInCinemas.localTrailer(this, f);
+                        String mp4 = local != null ? "" : NowInCinemas.trailerMp4(this, f);
+                        if (local != null || !mp4.isEmpty()) {
+                            MAIN.post(() -> NowInCinemas.playInApp(this, f, local, mp4));
+                        } else {
+                            String yid = NowInCinemas.youtubeId(this, f);
+                            MAIN.post(() -> NowInCinemas.openYoutube(this, f, yid));
+                        }
+                        break;
+                    }
+                }
             });
         } else if (action.startsWith("note_toggle:")) {
             try {
@@ -1011,8 +1038,10 @@ public class MainActivity extends NativeActivity {
                 return;
             case "install_update":
                 MAIN.post(() -> AppUpdater.downloadAndInstall(this,
+                        AppUpdater.getCachedDownloadUrl(this),
                         AppUpdater.getCachedLatestVersion(this),
-                        AppUpdater.getCachedDownloadUrl(this)));
+                        false,
+                        this::pushStateJson));
                 return;
             case "nuvio_connect":
                 MAIN.post(() -> {
@@ -1293,7 +1322,7 @@ public class MainActivity extends NativeActivity {
                 if (INPUTS_KEY.equals(e.key)) {
                     dr = null;
                 } else if (PRESENT_KEY.equals(e.key)) {
-                    Bitmap pb = com.eadxmz.ferrodeck.present.PresentIcon.bitmap(this, w, h);
+                    Bitmap pb = com.eadxmz.ferrodeck.present.PresentIcon.banner(w, h);
                     if (pb != null) cv.drawBitmap(pb, 0, 0, null);
                 } else if (!e.pkg.isEmpty()) {
                     try { dr = getPackageManager().getApplicationIcon(e.pkg); } catch (Throwable ignored) { }
@@ -1469,7 +1498,7 @@ public class MainActivity extends NativeActivity {
                         .put("key", k)
                         .put("id", in.id)
                         .put("label", in.label)
-                        .put("connected", in.connected)
+                        .put("connected", !in.disconnected)
                         .put("hidden", Inputs.isInputHidden(this, k))
                         .put("type", Inputs.glyph(in)));
             }
@@ -1483,11 +1512,12 @@ public class MainActivity extends NativeActivity {
             Profiles.Profile cur = Profiles.current(this);
             JSONArray arr = new JSONArray();
             for (Profiles.Profile p : Profiles.list(this)) {
+                int[] pCols = Profiles.COLORS[Math.max(0, Math.min(Profiles.COLORS.length - 1, p.color))];
                 arr.put(new JSONObject()
                         .put("id", p.id)
                         .put("name", p.name)
                         .put("emoji", p.emoji)
-                        .put("color", String.format("#%06X", (0xFFFFFF & p.color)))
+                        .put("color", String.format("#%06X", (0xFFFFFF & pCols[0])))
                         .put("active", cur != null && cur.id.equals(p.id)));
             }
             nativeOnProfilesUpdated(arr.toString());
