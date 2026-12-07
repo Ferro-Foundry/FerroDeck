@@ -825,9 +825,9 @@ public final class ButtonMapper {
         items.add(tapTypeLabel(a, TAP_SINGLE) + ":  " + targetLabel(a, t1));
         items.add(tapTypeLabel(a, TAP_DOUBLE) + ":  " + targetLabel(a, t2));
         items.add(tapTypeLabel(a, TAP_TRIPLE) + ":  " + targetLabel(a, t3));
-        items.add("✓  " + I18n.resourceString(a, R.string.text_done));
+        items.add(I18n.resourceString(a, R.string.text_done));
         if (hasAny) {
-            items.add("🗑  " + I18n.resourceString(a, R.string.text_remove_button_remap));
+            items.add(I18n.resourceString(a, R.string.text_remove_button_remap));
         }
 
         themedDialog(a, keyName)
@@ -864,36 +864,36 @@ public final class ButtonMapper {
         List<String> targets = new ArrayList<>();
 
         // 1. Control Panel (Overlay)
-        labels.add("🎛  " + I18n.resourceString(a, R.string.text_control_panel_overlay));
+        labels.add(I18n.resourceString(a, R.string.text_control_panel_overlay));
         targets.add(TARGET_CONTROL_PANEL);
 
         // 2. Recent Apps Switcher (Overlay)
-        labels.add("🗂  " + I18n.resourceString(a, R.string.text_recent_apps_switcher_overlay));
+        labels.add(I18n.resourceString(a, R.string.text_recent_apps_switcher_overlay));
         targets.add(TARGET_RECENT_APPS);
 
         // 2b. Inputs Panel (Overlay)
-        labels.add("📺  " + I18n.resourceString(a, R.string.text_bm_inputs_overlay));
+        labels.add(I18n.resourceString(a, R.string.text_bm_inputs_overlay));
         targets.add(TARGET_INPUTS_OVERLAY);
 
         // 2c. Search (Overlay)
-        labels.add("🔍  " + I18n.resourceString(a, R.string.bm_search_overlay));
+        labels.add(I18n.resourceString(a, R.string.bm_search_overlay));
         targets.add(TARGET_SEARCH_OVERLAY);
 
         // 3. Ambient Mode / StandBy
-        labels.add("🌙  " + I18n.resourceString(a, R.string.text_ambient_mode_standby));
+        labels.add(I18n.resourceString(a, R.string.text_ambient_mode_standby));
         targets.add(TARGET_AMBIENT);
 
         // 4. Power Off (Screen Off)
-        labels.add("⏻  " + I18n.resourceString(a, R.string.text_power_off_screen_off));
+        labels.add(I18n.resourceString(a, R.string.text_power_off_screen_off));
         targets.add(TARGET_POWER_OFF);
 
         // 5. Send Key Code (Media, Mute, Input, Subtitles, Custom KeyCode...)
-        labels.add("⌨  " + I18n.resourceString(a, R.string.text_send_key_code_566257));
+        labels.add(I18n.resourceString(a, R.string.text_send_key_code_566257));
         targets.add(TARGET_PICK_KEYCODE);
 
         // 6. Clear / None option if already set
         if (!current.isEmpty()) {
-            labels.add("🚫  " + I18n.resourceString(a, R.string.text_none_clear_action));
+            labels.add(I18n.resourceString(a, R.string.text_none_clear_action));
             targets.add("");
         }
 
@@ -941,7 +941,7 @@ public final class ButtonMapper {
     public static void showSendKeyCodePickerDialog(Activity a, int keyCode, int tapCount, Runnable onDone) {
         List<String> items = new ArrayList<>();
         List<Integer> codes = new ArrayList<>();
-        items.add("🔢  " + I18n.resourceString(a, R.string.text_custom_key_code_enter_number));
+        items.add(I18n.resourceString(a, R.string.text_custom_key_code_enter_number));
         codes.add(-1);
         for (int[] row : COMMON_SEND_KEYCODES) {
             int kc = row[0];

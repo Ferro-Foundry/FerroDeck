@@ -106,6 +106,10 @@ fn handle_store_dispatch(cmd: &str, arg1: &str, arg2: &str) {
                 store.set_screen("home".into());
                 send_to_java("back_to_external", "", "");
             }
+            "open_dashboard" => {
+                store.set_screen("dashboard".into());
+                store.set_modal_focus_idx(0);
+            }
             "open_other_apps" => {
                 store.set_screen("other_apps".into());
                 store.set_modal_focus_idx(0);
@@ -408,9 +412,9 @@ pub fn on_ui_event(ev: UiEvent) {
                         let offer_label = first
                             .map(|o| {
                                 if o.installed {
-                                    format!("▶ Open in {}", o.service)
+                                    format!("Open in {}", o.service)
                                 } else {
-                                    format!("{} · {}", o.service, o.label)
+                                    format!("{} - {}", o.service, o.label)
                                 }
                             })
                             .unwrap_or_default();
@@ -556,7 +560,7 @@ pub fn on_ui_event(ev: UiEvent) {
                 _ => {}
             },
             UiEvent::BackdropPixels { target_id, buf } => {
-                let img = Image::from_rgba8_premultiplied(buf);
+                let img = Image::from_rgba8(buf);
                 match target_id {
                     0 => store.set_bg_image(img),
                     1 => store.set_fg_image(img),
@@ -564,7 +568,7 @@ pub fn on_ui_event(ev: UiEvent) {
                 }
             }
             UiEvent::IconPixels { key, buf } => {
-                let img = Image::from_rgba8_premultiplied(buf);
+                let img = Image::from_rgba8(buf);
                 ctx.state.icons.insert(key, img);
                 sync_apps_to_store(&ui, &ctx.state);
             }
@@ -581,7 +585,7 @@ pub fn on_ui_event(ev: UiEvent) {
                 ctx.state.update_status = if !res.success {
                     if res.error.is_empty() { "Check failed".into() } else { res.error }
                 } else if res.available {
-                    format!("Update Ready: v{} ›", res.latest)
+                    format!("Update Ready: v{}", res.latest)
                 } else {
                     format!("Up to date (v{})", res.current)
                 };
@@ -617,29 +621,15 @@ fn sync_apps_to_store(ui: &MainWindow, st: &RuntimeState) {
         special: a.special,
     };
 
-    let mut row0 = Vec::new();
-    let mut row1 = Vec::new();
-    let mut row2 = Vec::new();
-    let mut other = Vec::new();
-    let mut hidden = Vec::new();
+    let dock_apps: Vec<AppItem> = nav::visible_dock_apps(st).into_iter().map(to_item).collect();
+    let all_drawer: Vec<AppItem> = nav::all_drawer_apps(st).into_iter().map(to_item).collect();
+    let other: Vec<AppItem> = st.apps.iter().filter(|a| !a.hidden && a.other).map(to_item).collect();
+    let hidden: Vec<AppItem> = st.apps.iter().filter(|a| a.hidden).map(to_item).collect();
 
-    for a in &st.apps {
-        if a.hidden {
-            hidden.push(to_item(a));
-        } else if a.other {
-            other.push(to_item(a));
-        } else {
-            match a.row {
-                1 => row1.push(to_item(a)),
-                2 => row2.push(to_item(a)),
-                _ => row0.push(to_item(a)),
-            }
-        }
-    }
-
-    store.set_dock_row0(ModelRc::from(Rc::new(VecModel::from(row0))));
-    store.set_dock_row1(ModelRc::from(Rc::new(VecModel::from(row1))));
-    store.set_dock_row2(ModelRc::from(Rc::new(VecModel::from(row2))));
+    store.set_dock_row0(ModelRc::from(Rc::new(VecModel::from(dock_apps))));
+    store.set_dock_row1(ModelRc::from(Rc::new(VecModel::from(Vec::new()))));
+    store.set_dock_row2(ModelRc::from(Rc::new(VecModel::from(Vec::new()))));
+    store.set_all_drawer_apps(ModelRc::from(Rc::new(VecModel::from(all_drawer))));
     store.set_other_apps(ModelRc::from(Rc::new(VecModel::from(other))));
     store.set_hidden_apps(ModelRc::from(Rc::new(VecModel::from(hidden))));
 }

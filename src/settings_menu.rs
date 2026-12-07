@@ -47,29 +47,29 @@ pub fn rebuild_settings_rows(ui: &MainWindow, st: &RuntimeState) {
                     &format!("scene:{id}"),
                     name,
                     "",
-                    if s.active_scene == id { "✓ Active" } else { "" },
+                    if s.active_scene == id { "Active" } else { "" },
                     "action",
                 ));
             }
             rows.push(row("clock_style", "Clock Style", "Duo / Rounded / Tall", &s.clock_style, "action"));
             rows.push(row("clock_align", "Clock Alignment", "Dynamic / Left / Center / Right", &s.clock_align, "action"));
             rows.push(row("clock_24h", "24-Hour Clock", "", if s.clock_24h { "24h" } else { "12h" }, "toggle"));
-            rows.push(row("pick_wall", "Pick Custom Wallpaper Image…", "From TV Storage / USB", "Choose ›", "action"));
-            rows.push(row("pick_fg", "Pick Foreground Depth PNG…", "Overlaps lower digits of Clock", "Choose ›", "action"));
+            rows.push(row("pick_wall", "Pick Custom Wallpaper Image...", "From TV Storage / USB", "Choose", "action"));
+            rows.push(row("pick_fg", "Pick Foreground Depth PNG...", "Overlaps lower digits of Clock", "Choose", "action"));
         }
         // 1: Weather & Location
         1 => {
             rows.push(row("wx_open", "Open 5-Day Apple Weather", &st.weather.place, &st.weather.temp, "action"));
-            rows.push(row("wx_unit", "Temperature Unit", "Switch between °C and °F", &st.weather.unit, "toggle"));
-            rows.push(row("wx_city", "Set City Manually…", "Search worldwide via Open-Meteo", "Search ›", "action"));
+            rows.push(row("wx_unit", "Temperature Unit", "Switch between C and F", &st.weather.unit, "toggle"));
+            rows.push(row("wx_city", "Set City Manually...", "Search worldwide via Open-Meteo", "Search", "action"));
             rows.push(row("wx_auto", "Use Automatic IP Location", "Detect city & timezone automatically", "Apply", "action"));
             rows.push(row("wx_refresh", "Refresh Forecast Now", "", "Refresh", "action"));
         }
         // 2: Apps & Dock
         2 => {
             rows.push(row("dock_scale", "Dock Size", "Scale tiles between 60% and 140%", &format!("{}%", s.dock_scale_pct), "action"));
-            rows.push(row("dock_rows", "Dock Rows on Home", "1, 2, or 3 rows visible on Home", &format!("{} Row(s)", s.dock_rows), "action"));
-            rows.push(row("toggle_dash", "Home Dashboard Widgets", "Show 11 glass cards below Dock", if s.dashboard_enabled { "On" } else { "Off" }, "toggle"));
+            rows.push(row("dock_rows", "Dock Rows on Home", "Compact single floating dock pill", &format!("{} Row(s)", s.dock_rows), "action"));
+            rows.push(row("toggle_dash", "Dashboard Widgets", "Show 11 glass cards in Widgets overlay", if s.dashboard_enabled { "On" } else { "Off" }, "toggle"));
             rows.push(row("toggle_inputs", "Show Inputs App Card on Dock", "", "Toggle", "toggle"));
             rows.push(row("reset_dock", "Reset Dock Order", "Restore all apps alphabetically", "Reset", "action"));
             for w in &s.widgets_cfg {
@@ -93,28 +93,28 @@ pub fn rebuild_settings_rows(ui: &MainWindow, st: &RuntimeState) {
         }
         // 3: People & Profiles
         3 => {
-            rows.push(row("profiles_open", "Switch or Create Profile…", "Up to 3 household profiles", &s.profile_name, "action"));
+            rows.push(row("profiles_open", "Switch or Create Profile...", "Up to 3 household profiles", &s.profile_name, "action"));
             rows.push(row("ask_wake", "Show \"Who's Watching?\" on Wake", "", if s.ask_on_wake { "On" } else { "Off" }, "toggle"));
             for p in &st.profiles {
                 rows.push(row(
                     &format!("profile_sw:{}", p.id),
                     &format!("{}  {}", p.emoji, p.name),
                     "Tap to switch profile",
-                    if p.active { "✓ Active" } else { "Switch" },
+                    if p.active { "Active" } else { "Switch" },
                     "action",
                 ));
             }
         }
         // 4: Control Center
         4 => {
-            rows.push(row("cc_open", "Open Control Center", "Inline Wi-Fi, Bluetooth, Audio, Power", "Open ›", "action"));
+            rows.push(row("cc_open", "Open Control Center", "Inline Wi-Fi, Bluetooth, Audio, Power", "Open", "action"));
             rows.push(row("cc_style", "Control Center Glass Style", "Frosted Blur or Transparent Clear", if store.get_cc_transparent() { "Clear" } else { "Frosted" }, "toggle"));
             rows.push(row("cc_caffeine", "Caffeine Mode", "Block screensaver / automatic standby", if s.caffeine_on { "On" } else { "Off" }, "toggle"));
         }
         // 5: Button Mapper
         5 => {
-            rows.push(row("open_acc", "Accessibility Service (FerroDeck Services)", "Required for system-wide remapping & Home Fix", if s.accessibility_on { "Active" } else { "Enable ›" }, "action"));
-            rows.push(row("bm_capture", "Add / Remap Remote Button…", "Supports 1x, 2x, 3x taps & ScanCode", "Capture ›", "action"));
+            rows.push(row("open_acc", "Accessibility Service (FerroDeck Services)", "Required for system-wide remapping & Home Fix", if s.accessibility_on { "Active" } else { "Enable" }, "action"));
+            rows.push(row("bm_capture", "Add / Remap Remote Button...", "Supports 1x, 2x, 3x taps & ScanCode", "Capture", "action"));
             rows.push(row("bm_home_fix", "Fix Home Button (Launch FerroDeck)", "Intercepts OEM stock launcher on Home key", if s.home_fix_on { "On" } else { "Off" }, "toggle"));
             rows.push(row("bm_vol_fix", "Long-Press Volume Fix", "For projectors/STBs that drop volume repeat", if s.vol_fix_on { "On" } else { "Off" }, "toggle"));
             rows.push(row("bm_reset", "Reset All Button Mappings", "", "Reset", "action"));
@@ -122,9 +122,9 @@ pub fn rebuild_settings_rows(ui: &MainWindow, st: &RuntimeState) {
         // 6: Quick Settings
         6 => {
             rows.push(row("nav_sounds", "Apple TV Navigation Sounds", "Clicks / Navigate / Back feedback", if s.nav_sounds { "On" } else { "Off" }, "toggle"));
-            rows.push(row("open_notif", "Notification Access (Continue Watching / DND)", "Allows media session & DND toggles", "Configure ›", "action"));
-            rows.push(row("open_pres", "Open Presentation Mode", "Port 8080 Signage & QR Pairing", "Launch ›", "action"));
-            rows.push(row("nuvio_conn", "Continue Watching / Nuvio & Stremio", "", "Configure ›", "action"));
+            rows.push(row("open_notif", "Notification Access (Continue Watching / DND)", "Allows media session & DND toggles", "Configure", "action"));
+            rows.push(row("open_pres", "Open Presentation Mode", "Port 8080 Signage & QR Pairing", "Launch", "action"));
+            rows.push(row("nuvio_conn", "Continue Watching / Nuvio & Stremio", "", "Configure", "action"));
         }
         // 7: Language
         7 => {
@@ -139,19 +139,19 @@ pub fn rebuild_settings_rows(ui: &MainWindow, st: &RuntimeState) {
                     &format!("lang:{code}"),
                     label,
                     code,
-                    if s.language == code { "✓" } else { "" },
+                    if s.language == code { "Active" } else { "" },
                     "action",
                 ));
             }
         }
         // 8: Advanced & ADB
         8 => {
-            rows.push(row("set_default_home", "Set FerroDeck as Default Home", "Via Local ADB or Android Home Picker", "Apply ›", "action"));
-            rows.push(row("adb_pair_wifi", "Pair ADB Wi-Fi (Wireless Debugging)", "6-digit pairing overlay for Android 11–14", &s.adb_status, "action"));
+            rows.push(row("set_default_home", "Set FerroDeck as Default Home", "Via Local ADB or Android Home Picker", "Apply", "action"));
+            rows.push(row("adb_pair_wifi", "Pair ADB Wi-Fi (Wireless Debugging)", "6-digit pairing overlay for Android 11-14", &s.adb_status, "action"));
             rows.push(row("adb_port", "Enable Local ADB (Port 5555)", "For Jio STB & rooted/USB-debugged TVs", if s.adb_paired { "Connected" } else { "Connect" }, "action"));
-            rows.push(row("adb_perms", "Auto-Grant Launcher Permissions via ADB", "Accessibility, Notification Listener, Secure", "Grant ›", "action"));
-            rows.push(row("cyt_debloat", "CleanYourTv Smart Debloater", &s.debloat_status, "Open ›", "action"));
-            rows.push(row("cyt_launchers", "Disable Stock OEM Launchers", "Stops Jio/Google/Xiaomi launcher overrides", "Manage ›", "action"));
+            rows.push(row("adb_perms", "Auto-Grant Launcher Permissions via ADB", "Accessibility, Notification Listener, Secure", "Grant", "action"));
+            rows.push(row("cyt_debloat", "CleanYourTv Smart Debloater", &s.debloat_status, "Open", "action"));
+            rows.push(row("cyt_launchers", "Disable Stock OEM Launchers", "Stops Jio/Google/Xiaomi launcher overrides", "Manage", "action"));
             rows.push(row("cyt_adguard", "AdGuard Private DNS", "Block system TV ads over DNS-over-TLS", if s.adguard_dns { "On" } else { "Off" }, "toggle"));
             rows.push(row("run_setup", "Re-run Welcome Setup Wizard", "", "Launch", "action"));
         }
@@ -163,7 +163,7 @@ pub fn rebuild_settings_rows(ui: &MainWindow, st: &RuntimeState) {
         // 10: About
         _ => {
             rows.push(row("noop", "FerroDeck", "Rust + Slint GPU-Accelerated Android TV Launcher", &format!("v{}", s.version), "info"));
-            rows.push(row("noop", "Architecture", "Pure OpenGL ES Slint UI · 0% Idle CPU", "arm64 / armv7", "info"));
+            rows.push(row("noop", "Architecture", "Pure OpenGL ES Slint UI - 0% Idle CPU", "arm64 / armv7", "info"));
             rows.push(row("noop", "Control Center", "Inline iOS-Style Wi-Fi, Bluetooth & Audio", "v2.3.0 Parity", "info"));
             rows.push(row("noop", "Voice Assistant", "RecognitionService + RecognizerIntent + TTS", "Ready", "info"));
         }

@@ -1,54 +1,270 @@
 import { ScrollView } from "std-widgets.slint";
-import { Theme, Store, AppItem, DetailRow, SearchTitleItem, WeatherHourItem, WeatherDayItem, InputDeviceItem, ProfileItem } from "theme.slint";
-import { LiquidGlassPanel, GlassPillButton, AppTileCard } from "components.slint";
+import { Theme, Store, AppItem, WidgetCard, DetailRow, SearchTitleItem, WeatherHourItem, WeatherDayItem, InputDeviceItem, ProfileItem } from "theme.slint";
+import { VectorIcon, LiquidGlassPanel, GlassPillButton, AppTileCard } from "components.slint";
 
+// Full-screen Liquid Glass "All Apps" Drawer
 export component OtherAppsModal inherits Rectangle {
     width: 100%;
     height: 100%;
-    background: #04060acc;
+    background: #060912;
 
-    TouchArea { clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+    private property <length> grid-w: max(300px, root.width - 72px);
+    private property <length> col-w: root.grid-w / 5.0;
+    private property <length> tile-s: clamp(root.col-w * 0.50, 56px, 84px);
+    private property <length> row-h: root.tile-s + 40px;
+    private property <int> rows-count: max(1, floor((Store.all-drawer-apps.length + 4) / 5.0));
+    private property <length> total-h: root.rows-count * root.row-h + 12px;
+    private property <int> focused-row: Store.modal-focus-idx >= 0 ? floor(Store.modal-focus-idx / 5.0) : 0;
 
-    LiquidGlassPanel {
-        x: 42px;
-        y: 28px;
-        width: parent.width - 84px;
-        height: parent.height - 56px;
-        corner-radius: 24px;
-        TouchArea { }
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Store.glass-backdrop;
+        image-fit: cover;
+    }
 
-        VerticalLayout {
-            padding: 20px;
-            spacing: 12px;
+    // Deep Frosted Liquid Glass tint + specular sheen
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #090c16bc;
+    }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 100%;
+        height: 32%;
+        background: @linear-gradient(180deg, #ffffff18 0%, #00000000 100%);
+    }
+
+    VerticalLayout {
+        padding-left: 36px;
+        padding-right: 36px;
+        padding-top: 20px;
+        padding-bottom: 18px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            height: 36px;
+            alignment: space-between;
+
             HorizontalLayout {
-                alignment: space-between;
+                spacing: 10px;
+                alignment: start;
+
+                Rectangle {
+                    width: 28px;
+                    height: 36px;
+                    VectorIcon {
+                        x: 0;
+                        y: (parent.height - self.height) / 2;
+                        width: 22px;
+                        height: 22px;
+                        icon: "grid";
+                        icon-color: Theme.accent-blue;
+                    }
+                }
                 Text {
-                    text: "Other Apps";
+                    text: "All Apps";
+                    font-family: Theme.font-display;
+                    font-weight: 700;
+                    font-size: 21px;
+                    color: #ffffff;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    height: 24px;
+                    y: 6px;
+                    border-radius: 12px;
+                    background: #ffffff22;
+                    HorizontalLayout {
+                        padding-left: 10px;
+                        padding-right: 10px;
+                        alignment: center;
+                        Text {
+                            text: "\{Store.all-drawer-apps.length}";
+                            font-family: Theme.font-regular;
+                            font-weight: 700;
+                            font-size: 12px;
+                            color: #ffffffdd;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+
+            GlassPillButton {
+                width: 98px;
+                height: 34px;
+                icon-name: "close";
+                label: "Close";
+                clicked => { Store.dispatch("dismiss_modal", "", ""); }
+            }
+        }
+
+        flick := Flickable {
+            vertical-stretch: 1;
+            interactive: true;
+            content-width: self.width;
+            content-height: root.total-h;
+            content-y: -clamp(root.focused-row * root.row-h - self.height * 0.30, 0px, max(0px, root.total-h - self.height));
+
+            animate content-y { duration: 160ms; easing: ease-out; }
+
+            Rectangle {
+                width: parent.width;
+                height: root.total-h;
+
+                for app[i] in Store.all-drawer-apps : AppTileCard {
+                    x: mod(i, 5) * root.col-w + (root.col-w - root.tile-s) / 2;
+                    y: floor(i / 5.0) * root.row-h + 4px;
+                    item: app;
+                    card-width: root.tile-s;
+                    card-height: root.tile-s;
+                    show-label: true;
+                    focused: Store.modal-focus-idx == i;
+                    clicked => { Store.dispatch("launch_app", app.key, ""); }
+                }
+            }
+        }
+    }
+}
+
+// 11-Widget Home Dashboard Frosted Overlay
+export component DashboardModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #060912;
+
+    private property <length> grid-w: max(300px, root.width - 72px);
+    private property <length> col-gap: 12px;
+    private property <length> card-w: (root.grid-w - 2 * root.col-gap) / 3.0;
+    private property <length> card-h: 108px;
+    private property <int> rows-count: max(1, floor((Store.widgets.length + 2) / 3.0));
+    private property <length> total-h: root.rows-count * (root.card-h + 12px);
+    private property <int> focused-row: Store.modal-focus-idx >= 0 ? floor(Store.modal-focus-idx / 3.0) : 0;
+
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Store.glass-backdrop;
+        image-fit: cover;
+    }
+
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #090c16c6;
+    }
+
+    VerticalLayout {
+        padding-left: 36px;
+        padding-right: 36px;
+        padding-top: 20px;
+        padding-bottom: 18px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            height: 36px;
+            alignment: space-between;
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: start;
+                Rectangle {
+                    width: 24px;
+                    height: 36px;
+                    VectorIcon {
+                        x: 0;
+                        y: (parent.height - self.height) / 2;
+                        width: 20px;
+                        height: 20px;
+                        icon: "widgets";
+                        icon-color: Theme.accent-blue;
+                    }
+                }
+                Text {
+                    text: "Widgets Dashboard";
                     font-family: Theme.font-display;
                     font-weight: 700;
                     font-size: 20px;
                     color: #ffffff;
-                }
-                GlassPillButton {
-                    width: 84px;
-                    height: 32px;
-                    label: "Close";
-                    clicked => { Store.dispatch("dismiss_modal", "", ""); }
+                    vertical-alignment: center;
                 }
             }
-            ScrollView {
-                vertical-stretch: 1;
-                Rectangle {
-                    width: 100%;
-                    height: max(180px, floor((Store.other-apps.length + 4) / 5.0) * 118px);
-                    for app[i] in Store.other-apps : AppTileCard {
-                        x: mod(i, 5) * 162px;
-                        y: floor(i / 5.0) * 118px;
-                        item: app;
-                        card-width: 146px;
-                        card-height: 86px;
-                        focused: Store.modal-focus-idx == i;
-                        clicked => { Store.dispatch("launch_app", app.key, ""); }
+            GlassPillButton {
+                width: 98px;
+                height: 34px;
+                icon-name: "close";
+                label: "Close";
+                clicked => { Store.dispatch("dismiss_modal", "", ""); }
+            }
+        }
+
+        dash-flick := Flickable {
+            vertical-stretch: 1;
+            interactive: true;
+            content-width: self.width;
+            content-height: root.total-h;
+            content-y: -clamp(root.focused-row * (root.card-h + 12px) - self.height * 0.30, 0px, max(0px, root.total-h - self.height));
+
+            animate content-y { duration: 160ms; easing: ease-out; }
+
+            Rectangle {
+                width: parent.width;
+                height: root.total-h;
+
+                for w[i] in Store.widgets : LiquidGlassPanel {
+                    x: mod(i, 3) * (root.card-w + root.col-gap);
+                    y: floor(i / 3.0) * (root.card-h + 12px);
+                    width: root.card-w;
+                    height: root.card-h;
+                    corner-radius: 16px;
+                    focused: Store.modal-focus-idx == i;
+
+                    TouchArea {
+                        clicked => { Store.dispatch("dash_open_detail", w.id, ""); }
+                    }
+
+                    VerticalLayout {
+                        padding: 12px;
+                        spacing: 3px;
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: w.header;
+                                font-family: Theme.font-regular;
+                                font-weight: 700;
+                                font-size: 9.5px;
+                                letter-spacing: 0.7px;
+                                color: w.accent;
+                            }
+                            Text {
+                                text: w.badge;
+                                font-size: 9.5px;
+                                font-weight: 600;
+                                color: #ffffffaa;
+                            }
+                        }
+                        Text {
+                            text: w.title;
+                            font-family: Theme.font-regular;
+                            font-weight: 700;
+                            font-size: 13px;
+                            color: #ffffff;
+                            overflow: elide;
+                        }
+                        if w.line1 != "" : Text {
+                            text: w.line1;
+                            font-size: 11px;
+                            color: #ffffffcc;
+                            overflow: elide;
+                        }
+                        if w.line2 != "" : Text {
+                            text: w.line2;
+                            font-size: 10px;
+                            color: #ffffff90;
+                            overflow: elide;
+                        }
                     }
                 }
             }
@@ -59,15 +275,15 @@ export component OtherAppsModal inherits Rectangle {
 export component AppMenuModal inherits Rectangle {
     width: 100%;
     height: 100%;
-    background: #04060ac4;
+    background: #04060ac8;
 
     TouchArea { clicked => { Store.dispatch("dismiss_modal", "", ""); } }
 
     LiquidGlassPanel {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: 440px;
-        height: 416px;
+        width: min(440px, parent.width - 40px);
+        height: min(416px, parent.height - 32px);
         corner-radius: 22px;
         TouchArea { }
 
@@ -80,6 +296,7 @@ export component AppMenuModal inherits Rectangle {
                 font-weight: 700;
                 font-size: 18px;
                 color: #ffffff;
+                overflow: elide;
             }
             GlassPillButton {
                 height: 36px;
@@ -188,15 +405,15 @@ export component SearchModal inherits Rectangle {
     TouchArea { clicked => { Store.dispatch("dismiss_modal", "", ""); } }
 
     LiquidGlassPanel {
-        x: 42px;
-        y: 24px;
-        width: parent.width - 84px;
-        height: parent.height - 48px;
+        x: 28px;
+        y: 18px;
+        width: parent.width - 56px;
+        height: parent.height - 36px;
         corner-radius: 24px;
         TouchArea { }
 
         VerticalLayout {
-            padding: 20px;
+            padding: 18px;
             spacing: 12px;
 
             HorizontalLayout {
@@ -205,7 +422,8 @@ export component SearchModal inherits Rectangle {
                     horizontal-stretch: 1;
                     height: 44px;
                     radius: 22px;
-                    label: Store.search-query == "" ? "🔍  Press OK to type search (movies, shows, apps)…" : "🔍  " + Store.search-query;
+                    icon-name: "search";
+                    label: Store.search-query == "" ? "Press OK to search movies, shows, and apps..." : Store.search-query;
                     focused: Store.modal-focus-idx == 0;
                     clicked => { Store.dispatch("prompt_text", "search", "Search FerroDeck|" + Store.search-query + "|0"); }
                 }
@@ -213,15 +431,17 @@ export component SearchModal inherits Rectangle {
                     width: 118px;
                     height: 44px;
                     radius: 22px;
-                    label: "🎙 Dictate";
+                    icon-name: "mic";
+                    label: "Dictate";
                     active: true;
                     focused: Store.modal-focus-idx == 1;
                     clicked => { Store.dispatch("open_voice", "", ""); }
                 }
                 GlassPillButton {
-                    width: 82px;
+                    width: 92px;
                     height: 44px;
                     radius: 22px;
+                    icon-name: "close";
                     label: "Close";
                     clicked => { Store.dispatch("dismiss_modal", "", ""); }
                 }
@@ -285,7 +505,7 @@ export component SearchModal inherits Rectangle {
                                 alignment: center;
                                 spacing: 2px;
                                 Text {
-                                    text: st.title + (st.year != "" ? " (\{st.year})" : "") + (st.rating != "" ? "  ★ \{st.rating}" : "");
+                                    text: st.title + (st.year != "" ? " (\{st.year})" : "") + (st.rating != "" ? "  -  Rating \{st.rating}" : "");
                                     font-weight: 700;
                                     font-size: 14px;
                                     color: (Store.modal-focus-idx == i + 10) ? #101218 : #ffffff;
@@ -301,6 +521,7 @@ export component SearchModal inherits Rectangle {
                             if st.offer-label != "" : GlassPillButton {
                                 width: 150px;
                                 height: 34px;
+                                icon-name: "play";
                                 label: st.offer-label;
                                 active: true;
                                 clicked => { Store.dispatch("search_open_offer", st.offer-pkg, st.offer-link); }
@@ -321,16 +542,16 @@ export component WeatherModal inherits Rectangle {
     TouchArea { clicked => { Store.dispatch("dismiss_modal", "", ""); } }
 
     LiquidGlassPanel {
-        x: 68px;
-        y: 34px;
-        width: parent.width - 136px;
-        height: parent.height - 68px;
+        x: 32px;
+        y: 20px;
+        width: parent.width - 64px;
+        height: parent.height - 40px;
         corner-radius: 26px;
         TouchArea { }
 
         VerticalLayout {
-            padding: 24px;
-            spacing: 14px;
+            padding: 20px;
+            spacing: 12px;
             HorizontalLayout {
                 alignment: space-between;
                 VerticalLayout {
@@ -338,12 +559,12 @@ export component WeatherModal inherits Rectangle {
                         text: Store.wx-place;
                         font-family: Theme.font-display;
                         font-weight: 700;
-                        font-size: 24px;
+                        font-size: 22px;
                         color: #ffffff;
                     }
                     Text {
-                        text: "\{Store.wx-temp}  ·  \{Store.wx-desc}  ·  \{Store.wx-high-low}";
-                        font-size: 14px;
+                        text: "\{Store.wx-temp}  -  \{Store.wx-desc}  -  \{Store.wx-high-low}";
+                        font-size: 13px;
                         color: #ffffffcc;
                     }
                 }
@@ -359,13 +580,15 @@ export component WeatherModal inherits Rectangle {
                     GlassPillButton {
                         width: 118px;
                         height: 36px;
-                        label: "Search City";
+                        icon-name: "search";
+                        label: "City";
                         focused: Store.modal-focus-idx == 1;
                         clicked => { Store.dispatch("prompt_text", "weather_city", "Enter City Name||0"); }
                     }
                     GlassPillButton {
-                        width: 82px;
+                        width: 92px;
                         height: 36px;
+                        icon-name: "close";
                         label: "Close";
                         clicked => { Store.dispatch("dismiss_modal", "", ""); }
                     }
@@ -381,7 +604,7 @@ export component WeatherModal inherits Rectangle {
             HorizontalLayout {
                 spacing: 10px;
                 for hr in Store.wx-hours : LiquidGlassPanel {
-                    height: 80px;
+                    height: 76px;
                     horizontal-stretch: 1;
                     corner-radius: 14px;
                     VerticalLayout {
@@ -413,7 +636,7 @@ export component WeatherModal inherits Rectangle {
                             padding-right: 16px;
                             Text { width: 120px; text: dy.day; font-weight: 600; font-size: 13.5px; color: #ffffff; vertical-alignment: center; }
                             Text { horizontal-stretch: 1; text: dy.desc; font-size: 12px; color: #ffffffbb; vertical-alignment: center; }
-                            Text { width: 110px; text: "\{dy.min-temp}  →  \{dy.max-temp}"; font-weight: 700; font-size: 13px; color: Theme.accent-amber; vertical-alignment: center; horizontal-alignment: right; }
+                            Text { width: 120px; text: "\{dy.min-temp} to \{dy.max-temp}"; font-weight: 700; font-size: 13px; color: Theme.accent-amber; vertical-alignment: center; horizontal-alignment: right; }
                         }
                     }
                 }
@@ -433,8 +656,8 @@ export component UtilityModals inherits Rectangle {
     if Store.screen == "detail" : LiquidGlassPanel {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: 620px;
-        height: 420px;
+        width: min(620px, parent.width - 48px);
+        height: min(420px, parent.height - 40px);
         corner-radius: 24px;
         TouchArea { }
         VerticalLayout {
@@ -446,14 +669,14 @@ export component UtilityModals inherits Rectangle {
                 HorizontalLayout {
                     spacing: 8px;
                     if Store.detail-id == "notes" : GlassPillButton {
-                        width: 100px; height: 32px; label: "+ Add Note";
+                        width: 106px; height: 32px; label: "Add Note";
                         clicked => { Store.dispatch("prompt_text", "add_note", "Add Shared Note Item||0"); }
                     }
                     if Store.detail-id == "calendar" : GlassPillButton {
-                        width: 110px; height: 32px; label: "+ Add Event";
+                        width: 112px; height: 32px; label: "Add Event";
                         clicked => { Store.dispatch("prompt_text", "add_cal", "New Calendar Event Title||0"); }
                     }
-                    GlassPillButton { width: 76px; height: 32px; label: "Close"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+                    GlassPillButton { width: 88px; height: 32px; icon-name: "close"; label: "Close"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
                 }
             }
             ScrollView {
@@ -488,19 +711,19 @@ export component UtilityModals inherits Rectangle {
 
     // RECENT APPS SWITCHER
     if Store.screen == "recents" : LiquidGlassPanel {
-        x: 60px; y: 74px;
-        width: parent.width - 120px; height: parent.height - 148px;
+        x: 32px; y: 24px;
+        width: parent.width - 64px; height: parent.height - 48px;
         corner-radius: 24px;
         TouchArea { }
         VerticalLayout {
             padding: 20px; spacing: 12px;
             HorizontalLayout {
                 alignment: space-between;
-                Text { text: "Recent Apps & Memory Switcher"; font-family: Theme.font-display; font-weight: 700; font-size: 20px; color: #ffffff; }
+                Text { text: "Recent Apps & Memory Switcher"; font-family: Theme.font-display; font-weight: 700; font-size: 19px; color: #ffffff; }
                 HorizontalLayout {
                     spacing: 8px;
-                    GlassPillButton { width: 126px; height: 34px; label: "⚡ Clean All"; accent: Theme.accent-green; active: true; clicked => { Store.dispatch("recents_close_all", "", ""); } }
-                    GlassPillButton { width: 78px; height: 34px; label: "Close"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+                    GlassPillButton { width: 132px; height: 34px; icon-name: "bolt"; label: "Clean All"; accent: Theme.accent-green; active: true; clicked => { Store.dispatch("recents_close_all", "", ""); } }
+                    GlassPillButton { width: 92px; height: 34px; icon-name: "close"; label: "Close"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
                 }
             }
             if Store.recent-apps.length == 0 : Text {
@@ -539,16 +762,16 @@ export component UtilityModals inherits Rectangle {
 
     // TV INPUTS PICKER
     if Store.screen == "inputs" : LiquidGlassPanel {
-        x: (parent.width - self.width) / 2; y: 62px;
-        width: 560px; height: parent.height - 124px;
+        x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+        width: min(560px, parent.width - 48px); height: min(440px, parent.height - 40px);
         corner-radius: 24px;
         TouchArea { }
         VerticalLayout {
             padding: 20px; spacing: 12px;
             HorizontalLayout {
                 alignment: space-between;
-                Text { text: "TV Inputs (HDMI / AV / Tuner)"; font-family: Theme.font-display; font-weight: 700; font-size: 20px; color: #ffffff; }
-                GlassPillButton { width: 78px; height: 34px; label: "Close"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+                Text { text: "TV Inputs (HDMI / AV / Tuner)"; font-family: Theme.font-display; font-weight: 700; font-size: 19px; color: #ffffff; }
+                GlassPillButton { width: 92px; height: 34px; icon-name: "close"; label: "Close"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
             }
             ScrollView {
                 vertical-stretch: 1;
@@ -561,7 +784,7 @@ export component UtilityModals inherits Rectangle {
                         HorizontalLayout {
                             padding-left: 16px; padding-right: 16px;
                             Text { horizontal-stretch: 1; text: inp.label; font-weight: 600; font-size: 14px; vertical-alignment: center; color: (Store.modal-focus-idx == i) ? #101218 : #ffffff; }
-                            Text { text: inp.connected ? "● Active" : inp.kind; font-size: 11.5px; vertical-alignment: center; color: inp.connected ? Theme.accent-green : #ffffff99; }
+                            Text { text: inp.connected ? "Active" : inp.kind; font-size: 11.5px; font-weight: 700; vertical-alignment: center; color: inp.connected ? Theme.accent-green : #ffffff99; }
                         }
                     }
                 }
@@ -572,21 +795,21 @@ export component UtilityModals inherits Rectangle {
     // WHO'S WATCHING PROFILES PICKER
     if Store.screen == "profiles" : LiquidGlassPanel {
         x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-        width: 580px; height: 320px;
+        width: min(580px, parent.width - 48px); height: min(320px, parent.height - 40px);
         corner-radius: 26px;
         TouchArea { }
         VerticalLayout {
             padding: 24px; spacing: 18px;
             HorizontalLayout {
                 alignment: space-between;
-                Text { text: "Who's Watching?"; font-family: Theme.font-display; font-weight: 700; font-size: 22px; color: #ffffff; }
+                Text { text: "Who's Watching?"; font-family: Theme.font-display; font-weight: 700; font-size: 21px; color: #ffffff; }
                 HorizontalLayout {
                     spacing: 8px;
                     if Store.profiles.length < 3 : GlassPillButton {
-                        width: 116px; height: 34px; label: "+ Add Profile";
+                        width: 120px; height: 34px; label: "Add Profile";
                         clicked => { Store.dispatch("prompt_text", "new_profile", "New Profile Name||0"); }
                     }
-                    GlassPillButton { width: 78px; height: 34px; label: "Done"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+                    GlassPillButton { width: 88px; height: 34px; icon-name: "check"; label: "Done"; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
                 }
             }
             HorizontalLayout {
@@ -604,7 +827,15 @@ export component UtilityModals inherits Rectangle {
                         Rectangle {
                             width: 78px; height: 78px; border-radius: 39px;
                             background: pr.accent;
-                            Text { text: pr.emoji; font-size: 36px; horizontal-alignment: center; vertical-alignment: center; }
+                            Text {
+                                text: pr.emoji;
+                                font-family: Theme.font-display;
+                                font-weight: 700;
+                                font-size: 28px;
+                                color: #ffffff;
+                                horizontal-alignment: center;
+                                vertical-alignment: center;
+                            }
                         }
                         Text { text: pr.name; font-weight: 700; font-size: 14px; color: #ffffff; horizontal-alignment: center; }
                     }
@@ -620,8 +851,8 @@ export component VoiceHudOverlay inherits Rectangle {
 
     LiquidGlassPanel {
         x: (parent.width - self.width) / 2;
-        y: parent.height - self.height - 28px;
-        width: 560px;
+        y: parent.height - self.height - 24px;
+        width: min(560px, parent.width - 48px);
         height: 92px;
         corner-radius: 24px;
         active: Store.voice-listening;
@@ -634,13 +865,16 @@ export component VoiceHudOverlay inherits Rectangle {
             Rectangle {
                 width: 48px;
                 height: 48px;
+                y: (parent.height - self.height) / 2;
                 border-radius: 24px;
                 background: Store.voice-listening ? Theme.accent-blue : #ffffff28;
-                Text {
-                    text: "🎙";
-                    font-size: 22px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                VectorIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 22px;
+                    height: 22px;
+                    icon: "mic";
+                    icon-color: #ffffff;
                 }
             }
 

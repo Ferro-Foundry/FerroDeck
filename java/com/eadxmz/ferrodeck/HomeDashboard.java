@@ -829,8 +829,8 @@ public final class HomeDashboard {
                     int live = 0;
                     for (MatchItem m : sMemFootball) if (m.isLive) live++;
                     MatchItem m0 = sMemFootball.get(0);
-                    o.put("badge", live > 0 ? ("● " + live + " LIVE") : m0.leagueName);
-                    o.put("title", (m0.isFav ? "★ " : "") + m0.homeTeam + " " + m0.homeScore + " - " + m0.awayScore + " " + m0.awayTeam);
+                    o.put("badge", live > 0 ? (live + " LIVE") : m0.leagueName);
+                    o.put("title", (m0.isFav ? "[Fav] " : "") + m0.homeTeam + " " + m0.homeScore + " - " + m0.awayScore + " " + m0.awayTeam);
                     o.put("line1", m0.statusText);
                     if (sMemFootball.size() > 1) {
                         MatchItem m1 = sMemFootball.get(1);
@@ -848,8 +848,8 @@ public final class HomeDashboard {
                     Suggestions.Item it = sMemReleases.get(0);
                     o.put("title", it.title);
                     o.put("line1", ("tv".equalsIgnoreCase(it.type) ? "TV Series" : "Movie")
-                            + (!it.year.isEmpty() ? " • " + it.year : "")
-                            + (it.rating > 0 ? String.format(Locale.US, " • ★ %.1f", it.rating) : ""));
+                            + (!it.year.isEmpty() ? " - " + it.year : "")
+                            + (it.rating > 0 ? String.format(Locale.US, " - Rating %.1f", it.rating) : ""));
                     o.put("poster_url", it.backdrop != null ? it.backdrop : "");
                 }
                 break;
@@ -876,7 +876,7 @@ public final class HomeDashboard {
                     o.put("title", I18n.resourceString(c, R.string.text_loading_cricket_scores));
                 } else {
                     CricketMatch m = sMemCricket.get(0);
-                    o.put("badge", m.isLive ? "● LIVE" : m.series);
+                    o.put("badge", m.isLive ? "LIVE" : m.series);
                     o.put("title", m.team1 + " " + m.score1 + " vs " + m.team2 + " " + m.score2);
                     o.put("line1", m.status);
                 }
@@ -886,7 +886,7 @@ public final class HomeDashboard {
                 o.put("accent", "#F87171");
                 o.put("badge", getEffectiveNewsCountry(c));
                 if (sMemNews.isEmpty()) {
-                    o.put("title", "Loading news…");
+                    o.put("title", "Loading news...");
                 } else {
                     NewsHeadline nh = sMemNews.get(0);
                     o.put("title", nh.title);
@@ -902,7 +902,7 @@ public final class HomeDashboard {
                 } else {
                     Suggestions.Item it = sMemTopMedia.get(0);
                     o.put("title", it.title);
-                    o.put("line1", it.year + (it.rating > 0 ? String.format(Locale.US, " • ★ %.1f", it.rating) : ""));
+                    o.put("line1", it.year + (it.rating > 0 ? String.format(Locale.US, " - Rating %.1f", it.rating) : ""));
                     o.put("poster_url", it.backdrop != null ? it.backdrop : "");
                 }
                 break;
@@ -916,7 +916,7 @@ public final class HomeDashboard {
                 } else {
                     NowInCinemas.Film f = films.get(0);
                     String dDate = NowInCinemas.displayDate(c, f);
-                    String rate = f.rating > 0 ? String.format(Locale.US, "★ %.1f", f.rating) : "";
+                    String rate = f.rating > 0 ? String.format(Locale.US, "Rating %.1f", f.rating) : "";
                     String sub = (!dDate.isEmpty() && !rate.isEmpty()) ? (dDate + " · " + rate)
                             : (!dDate.isEmpty() ? dDate : rate);
                     o.put("title", f.title);
@@ -932,8 +932,8 @@ public final class HomeDashboard {
                 for (NotesCalendarWidgets.NoteItem it : items) if (!it.done) remaining++;
                 o.put("badge", remaining > 0 ? (remaining + " left") : "");
                 if (!items.isEmpty()) {
-                    o.put("title", (items.get(0).done ? "✓ " : "• ") + items.get(0).text);
-                    if (items.size() > 1) o.put("line1", (items.get(1).done ? "✓ " : "• ") + items.get(1).text);
+                    o.put("title", (items.get(0).done ? "[Done] " : "- ") + items.get(0).text);
+                    if (items.size() > 1) o.put("line1", (items.get(1).done ? "[Done] " : "- ") + items.get(1).text);
                 } else {
                     String memo = NotesCalendarWidgets.getNotesFreeText(c).trim();
                     o.put("title", memo.isEmpty() ? I18n.resourceString(c, R.string.notes_empty_card) : memo);
@@ -994,7 +994,7 @@ public final class HomeDashboard {
                 case WIDGET_FOOTBALL: {
                     for (MatchItem m : sMemFootball) {
                         rows.put(new JSONObject()
-                                .put("title", (m.isFav ? "★ " : "") + m.homeTeam + " " + m.homeScore + " - " + m.awayScore + " " + m.awayTeam)
+                                .put("title", (m.isFav ? "[Fav] " : "") + m.homeTeam + " " + m.homeScore + " - " + m.awayScore + " " + m.awayTeam)
                                 .put("sub", m.leagueName + " · " + m.statusText)
                                 .put("tag", m.isLive ? "LIVE" : ""));
                     }
@@ -1012,7 +1012,7 @@ public final class HomeDashboard {
                 case WIDGET_RELEASES: {
                     for (Suggestions.Item it : sMemReleases) {
                         rows.put(new JSONObject().put("title", it.title)
-                                .put("sub", it.year + (it.rating > 0 ? String.format(Locale.US, " · ★ %.1f", it.rating) : ""))
+                                .put("sub", it.year + (it.rating > 0 ? String.format(Locale.US, " - Rating %.1f", it.rating) : ""))
                                 .put("action", "search:" + it.title));
                     }
                     break;
@@ -1038,7 +1038,7 @@ public final class HomeDashboard {
                             act = "cinema_trailer:" + f.id;
                         }
                         String dDate = NowInCinemas.displayDate(c, f);
-                        String rate = f.rating > 0 ? String.format(Locale.US, "★ %.1f", f.rating) : "";
+                        String rate = f.rating > 0 ? String.format(Locale.US, "Rating %.1f", f.rating) : "";
                         String sub = (!dDate.isEmpty() && !rate.isEmpty()) ? (dDate + " · " + rate)
                                 : (!dDate.isEmpty() ? dDate : rate);
                         rows.put(new JSONObject().put("title", f.title).put("sub", sub).put("action", act));
@@ -1055,7 +1055,7 @@ public final class HomeDashboard {
                     List<NotesCalendarWidgets.NoteItem> items = NotesCalendarWidgets.getNoteItems(c);
                     for (int i = 0; i < items.size(); i++) {
                         NotesCalendarWidgets.NoteItem it = items.get(i);
-                        rows.put(new JSONObject().put("title", (it.done ? "[✓] " : "[ ] ") + it.text)
+                        rows.put(new JSONObject().put("title", (it.done ? "[x] " : "[ ] ") + it.text)
                                 .put("sub", it.done ? "Completed" : "Tap to mark done")
                                 .put("action", "note_toggle:" + i));
                     }

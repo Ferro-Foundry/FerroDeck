@@ -1,7 +1,7 @@
 import { Theme, Store } from "theme.slint";
 import { HomeScreen } from "home.slint";
 import { ControlCenterOverlay } from "control_center.slint";
-import { OtherAppsModal, AppMenuModal, SearchModal, WeatherModal, UtilityModals, VoiceHudOverlay } from "modals.slint";
+import { OtherAppsModal, DashboardModal, AppMenuModal, SearchModal, WeatherModal, UtilityModals, VoiceHudOverlay } from "modals.slint";
 import { SettingsModal, SetupWizardModal } from "settings_and_setup.slint";
 
 export { Store }
@@ -20,6 +20,7 @@ export component MainWindow inherits Window {
 
     // Floating Modal Screens & Drawers
     if Store.screen == "other_apps" : OtherAppsModal { }
+    if Store.screen == "dashboard" : DashboardModal { }
     if Store.screen == "app_menu" : AppMenuModal { }
     if Store.screen == "search" : SearchModal { }
     if Store.screen == "weather" : WeatherModal { }

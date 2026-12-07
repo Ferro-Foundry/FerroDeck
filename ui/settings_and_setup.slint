@@ -17,12 +17,12 @@ export component SettingsModal inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding: 28px;
-        spacing: 22px;
+        padding: 20px;
+        spacing: 16px;
 
         // LEFT SIDEBAR (Apple tvOS 2-Pane Settings)
         LiquidGlassPanel {
-            width: 248px;
+            width: min(244px, parent.width * 0.30);
             corner-radius: 22px;
             VerticalLayout {
                 padding: 16px;
@@ -169,19 +169,19 @@ export component SetupWizardModal inherits Rectangle {
     LiquidGlassPanel {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: 640px;
-        height: 410px;
-        corner-radius: 28px;
+        width: min(640px, parent.width - 48px);
+        height: min(400px, parent.height - 32px);
+        corner-radius: 26px;
 
         VerticalLayout {
-            padding: 30px;
-            spacing: 16px;
+            padding: 22px;
+            spacing: 14px;
             alignment: space-between;
 
             VerticalLayout {
                 spacing: 8px;
                 Text {
-                    text: "Step \{Store.setup-step + 1} of 5 · Welcome to FerroDeck";
+                    text: "Step \{Store.setup-step + 1} of 5 - Welcome to FerroDeck";
                     font-size: 12px;
                     font-weight: 700;
                     color: Theme.accent-blue;
@@ -268,8 +268,9 @@ export component SetupWizardModal inherits Rectangle {
             HorizontalLayout {
                 alignment: space-between;
                 GlassPillButton {
-                    width: 112px;
-                    label: Store.setup-step > 0 ? "← Back" : "Skip Setup";
+                    width: 118px;
+                    icon-name: Store.setup-step > 0 ? "back" : "";
+                    label: Store.setup-step > 0 ? "Back" : "Skip Setup";
                     clicked => {
                         if (Store.setup-step > 0) {
                             Store.setup-step = Store.setup-step - 1;
@@ -279,8 +280,9 @@ export component SetupWizardModal inherits Rectangle {
                     }
                 }
                 GlassPillButton {
-                    width: 142px;
-                    label: Store.setup-step < 4 ? "Continue →" : "Finish & Launch";
+                    width: 152px;
+                    icon-name: Store.setup-step < 4 ? "forward" : "check";
+                    label: Store.setup-step < 4 ? "Continue" : "Finish & Launch";
                     active: true;
                     focused: true;
                     clicked => {

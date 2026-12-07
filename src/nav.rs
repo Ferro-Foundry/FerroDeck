@@ -107,7 +107,8 @@ pub fn handle_key_event(
     match screen.as_str() {
         "home" => nav_home(&store, st, key_code),
         "control_center" => nav_control_center(&store, st, key_code),
-        "other_apps" => nav_grid(&store, st.apps.iter().filter(|a| a.other && !a.hidden).count(), 5, key_code),
+        "other_apps" => nav_grid(&store, all_drawer_apps(st).len(), 5, key_code),
+        "dashboard" => nav_grid(&store, st.widgets.len(), 3, key_code),
         "app_menu" => nav_linear(&store, 9, key_code),
         "search" => nav_linear(&store, 18, key_code),
         "weather" => nav_linear(&store, 3, key_code),
@@ -192,13 +193,18 @@ fn handle_long_ok(ui: &MainWindow, st: &RuntimeState, send_java: &dyn Fn(&str, &
             }
         }
     } else if screen == "other_apps" {
-        let others: Vec<_> = st.apps.iter().filter(|a| a.other && !a.hidden).collect();
-        if let Some(app) = others.get(store.get_modal_focus_idx() as usize) {
+        let all = all_drawer_apps(st);
+        if let Some(app) = all.get(store.get_modal_focus_idx() as usize) {
             store.set_menu_app_key(app.key.clone().into());
             store.set_menu_app_label(app.label.clone().into());
-            store.set_menu_app_in_other(true);
+            store.set_menu_app_in_other(app.other);
             store.set_modal_focus_idx(0);
             store.set_screen("app_menu".into());
+        }
+    } else if screen == "dashboard" {
+        let idx = store.get_modal_focus_idx() as usize;
+        if let Some(w) = st.widgets.get(idx) {
+            send_java("dash_move", &w.id, "1");
         }
     }
 }
@@ -252,6 +258,9 @@ fn handle_ok(ui: &MainWindow, st: &RuntimeState, send_java: &dyn Fn(&str, &str, 
                         store.set_screen("recents".into());
                         store.set_modal_focus_idx(0);
                         send_java("recents_refresh", "", "");
+                    } else if idx == 902 {
+                        store.set_screen("dashboard".into());
+                        store.set_modal_focus_idx(0);
                     } else {
                         let dock = visible_dock_apps(st);
                         if let Some(app) = dock.get(idx as usize) {
@@ -259,18 +268,18 @@ fn handle_ok(ui: &MainWindow, st: &RuntimeState, send_java: &dyn Fn(&str, &str, 
                         }
                     }
                 }
-                3 => {
-                    if let Some(w) = st.widgets.get(idx as usize) {
-                        send_java("dash_open_detail", &w.id, "");
-                    }
-                }
                 _ => {}
             }
         }
         "other_apps" => {
-            let others: Vec<_> = st.apps.iter().filter(|a| a.other && !a.hidden).collect();
-            if let Some(app) = others.get(store.get_modal_focus_idx() as usize) {
+            let all = all_drawer_apps(st);
+            if let Some(app) = all.get(store.get_modal_focus_idx() as usize) {
                 send_java("launch_app", &app.key, "");
+            }
+        }
+        "dashboard" => {
+            if let Some(w) = st.widgets.get(store.get_modal_focus_idx() as usize) {
+                send_java("dash_open_detail", &w.id, "");
             }
         }
         "app_menu" => {
@@ -458,12 +467,18 @@ fn nav_home(store: &Store, st: &RuntimeState, key_code: i32) {
     let idx = store.get_focus_idx();
     let has_cw = !st.sync.continue_watching.is_empty();
     let dock_len = visible_dock_apps(st).len() as i32;
-    let dash_len = if st.sync.dashboard_enabled { st.widgets.len() as i32 } else { 0 };
+    let dash_enabled = st.sync.dashboard_enabled && !st.widgets.is_empty();
 
     match key_code {
         KEY_DPAD_LEFT => {
-            if idx == 901 {
-                store.set_focus_idx(900);
+            if idx == 900 {
+                store.set_focus_idx(901);
+            } else if idx == 901 {
+                store.set_focus_idx(if dash_enabled { 902 } else if dock_len > 0 { dock_len - 1 } else { 901 });
+            } else if idx == 902 {
+                if dock_len > 0 {
+                    store.set_focus_idx(dock_len - 1);
+                }
             } else if idx > 0 && idx < 900 {
                 store.set_focus_idx(idx - 1);
             }
@@ -474,27 +489,20 @@ fn nav_home(store: &Store, st: &RuntimeState, key_code: i32) {
             } else if sec == 1 && idx + 1 < st.sync.continue_watching.len() as i32 {
                 store.set_focus_idx(idx + 1);
             } else if sec == 2 {
-                if idx == 900 {
+                if idx == 902 {
                     store.set_focus_idx(901);
+                } else if idx == 901 {
+                    store.set_focus_idx(900);
                 } else if idx + 1 < dock_len {
                     store.set_focus_idx(idx + 1);
-                } else {
-                    store.set_focus_idx(900);
+                } else if idx < 900 {
+                    store.set_focus_idx(if dash_enabled { 902 } else { 901 });
                 }
-            } else if sec == 3 && idx + 1 < dash_len {
-                store.set_focus_idx(idx + 1);
             }
         }
         KEY_DPAD_UP => {
-            if sec == 3 {
-                if idx >= 3 {
-                    store.set_focus_idx(idx - 3);
-                } else {
-                    store.set_home_section(2);
-                    store.set_focus_idx(0);
-                }
-            } else if sec == 2 {
-                if idx >= 900 {
+            if sec == 2 {
+                if idx >= 900 && dock_len > 0 {
                     store.set_focus_idx(0);
                 } else if has_cw {
                     store.set_home_section(1);
@@ -515,16 +523,15 @@ fn nav_home(store: &Store, st: &RuntimeState, key_code: i32) {
                     store.set_focus_idx(0);
                 } else {
                     store.set_home_section(2);
-                    store.set_focus_idx(0);
+                    store.set_focus_idx(if dock_len > 0 { 0 } else if dash_enabled { 902 } else { 900 });
                 }
             } else if sec == 1 {
                 store.set_home_section(2);
-                store.set_focus_idx(0);
-            } else if sec == 2 && dash_len > 0 {
-                store.set_home_section(3);
-                store.set_focus_idx(0);
-            } else if sec == 3 && idx + 3 < dash_len {
-                store.set_focus_idx(idx + 3);
+                store.set_focus_idx(if dock_len > 0 { 0 } else if dash_enabled { 902 } else { 900 });
+            } else if sec == 2 {
+                // D-Pad Down from floating dock opens full-screen frosted All Apps drawer
+                store.set_screen("other_apps".into());
+                store.set_modal_focus_idx(0);
             }
         }
         _ => {}
@@ -658,7 +665,33 @@ fn nav_grid(store: &Store, total: usize, cols: i32, key_code: i32) {
 }
 
 pub fn visible_dock_apps(st: &RuntimeState) -> Vec<&crate::models::AppEntryJson> {
-    let mut v: Vec<&crate::models::AppEntryJson> = st.apps.iter().filter(|a| !a.hidden && !a.other).collect();
+    let mut v: Vec<&crate::models::AppEntryJson> = st
+        .apps
+        .iter()
+        .filter(|a| !a.hidden && !a.other && !a.plumbing)
+        .collect();
     v.sort_by_key(|a| a.row);
+    v.truncate(7);
     v
+}
+
+pub fn all_drawer_apps(st: &RuntimeState) -> Vec<&crate::models::AppEntryJson> {
+    let mut dock_real: Vec<&crate::models::AppEntryJson> = st
+        .apps
+        .iter()
+        .filter(|a| !a.hidden && !a.plumbing && !a.other)
+        .collect();
+    dock_real.sort_by_key(|a| a.row);
+
+    let other_real = st
+        .apps
+        .iter()
+        .filter(|a| !a.hidden && !a.plumbing && a.other);
+    let plumbing = st.apps.iter().filter(|a| !a.hidden && a.plumbing);
+
+    let mut out = Vec::with_capacity(st.apps.len());
+    out.extend(dock_real);
+    out.extend(other_real);
+    out.extend(plumbing);
+    out
 }

@@ -11,6 +11,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
@@ -50,6 +51,7 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
 import java.util.HashMap;
@@ -117,11 +119,28 @@ public class MainActivity extends NativeActivity {
         public String label = "";
         public String pkg = "";
         public Intent launch;
+        public Drawable iconDrawable;
         public int dockRow = 0;
         public boolean hidden = false;
         public boolean inOther = false;
         public boolean isSpecial = false;
+        public boolean plumbing = false;
     }
+
+    private static final List<String> DEFAULT_APP_ORDER = Arrays.asList(
+            "com.netflix.ninja",
+            "com.amazon.amazonvideo.livingroom",
+            "in.startv.hotstar",
+            "com.jio.media.jiotvplus",
+            "com.jio.media.ondemand",
+            "com.apple.atve.androidtv.appletv",
+            "org.smarttube.stable",
+            "com.google.android.youtube.tv",
+            "com.spotify.tv.android",
+            "com.spotify.music",
+            "org.videolan.vlc",
+            "com.android.chrome"
+    );
 
     static {
         try {
@@ -1160,8 +1179,9 @@ public class MainActivity extends NativeActivity {
             root.put("has_ethernet", ControlPanelOverlay.wifiState(this).equals("Ethernet"));
 
             Profiles.Profile curP = Profiles.current(this);
-            root.put("profile_name", curP != null ? curP.name : "Home");
-            root.put("profile_emoji", curP != null ? curP.emoji : "\uD83C\uDFE0");
+            String pName = curP != null ? curP.name : "Home";
+            root.put("profile_name", pName);
+            root.put("profile_emoji", Profiles.initials(pName));
             root.put("ask_on_wake", Profiles.askOnWake(this));
 
             Weather.Data w = Weather.cached(this);
@@ -1202,6 +1222,13 @@ public class MainActivity extends NativeActivity {
         String selfPkg = getPackageName();
 
         Map<String, AppEntry> discovered = new LinkedHashMap<>();
+        Drawable defActIcon = null;
+        int[] defIconFp = null;
+        try {
+            defActIcon = pm.getDefaultActivityIcon();
+            defIconFp = iconFingerprint16(defActIcon);
+        } catch (Throwable ignored) { }
+
         String[] cats = { Intent.CATEGORY_LEANBACK_LAUNCHER, Intent.CATEGORY_LAUNCHER };
         for (int cIdx = 0; cIdx < cats.length; cIdx++) {
             Intent q = new Intent(Intent.ACTION_MAIN).addCategory(cats[cIdx]);
@@ -1220,8 +1247,17 @@ public class MainActivity extends NativeActivity {
                 String defLbl = ri.loadLabel(pm).toString();
                 String customLbl = hp.getString("app_name_" + key, "");
                 e.label = customLbl.isEmpty() ? defLbl : customLbl;
+                Drawable loadedIcon = null;
+                try { loadedIcon = ri.loadIcon(pm); } catch (Throwable ignored) { }
+                e.iconDrawable = loadedIcon;
+
+                boolean hasCustomArt = CustomMedia.hasCustomAppIcon(this, e.key, e.pkg)
+                        || mapPkgToLogoAsset(e.pkg) != null;
+                boolean iconlessOrDefault = !hasCustomArt
+                        && isDefaultOrEmptyIcon(ri, loadedIcon, defActIcon, defIconFp);
+                e.plumbing = iconlessOrDefault || isSystemPlumbingPkg(ai.packageName);
                 e.hidden = hidden.contains(key) || hidden.contains(e.pkg);
-                e.inOther = other.contains(key) || other.contains(e.pkg);
+                e.inOther = e.plumbing || other.contains(key) || other.contains(e.pkg);
                 e.dockRow = Math.max(0, Math.min(2, hp.getInt("app_row_" + key, 0)));
                 e.launch = new Intent(Intent.ACTION_MAIN).setComponent(cn)
                         .addCategory(cats[cIdx])
@@ -1257,10 +1293,13 @@ public class MainActivity extends NativeActivity {
         Map<String, Integer> rank = new HashMap<>();
         for (int i = 0; i < savedOrder.size(); i++) rank.put(savedOrder.get(i), i);
         Collections.sort(ordered, (a, b) -> {
+            if (a.plumbing != b.plumbing) return a.plumbing ? 1 : -1;
             Integer ra = rank.get(a.key), rb = rank.get(b.key);
             if (ra != null && rb != null) return Integer.compare(ra, rb);
             if (ra != null) return -1;
             if (rb != null) return 1;
+            int pa = appPriority(a), pb = appPriority(b);
+            if (pa != pb) return Integer.compare(pa, pb);
             return a.label.compareToIgnoreCase(b.label);
         });
 
@@ -1279,72 +1318,347 @@ public class MainActivity extends NativeActivity {
                             .put("hidden", e.hidden)
                             .put("other", e.inOther)
                             .put("row", e.dockRow)
-                            .put("special", e.isSpecial));
+                            .put("special", e.isSpecial)
+                            .put("plumbing", e.plumbing));
                 }
                 nativeOnAppsUpdated(arr.toString());
             } catch (Throwable ignored) { }
         }
 
-        // Decode crisp 224x140 card thumbnails (or 160x160 icons) asynchronously
         for (final AppEntry e : ordered) {
             ICON_EXEC.execute(() -> pushAppIconPixels(e));
         }
     }
 
+    private int appPriority(AppEntry e) {
+        if (INPUTS_KEY.equals(e.key)) return -1;
+        if (PRESENT_KEY.equals(e.key)) return 1999;
+        if ("com.android.tv.settings".equals(e.pkg) || "com.android.settings".equals(e.pkg)) return 1998;
+        int idx = DEFAULT_APP_ORDER.indexOf(e.pkg);
+        return idx >= 0 ? idx : 1000;
+    }
+
+    private static boolean isSystemPlumbingPkg(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return true;
+        String p = pkg.toLowerCase(Locale.US);
+        return p.startsWith("io.appium.")
+                || p.startsWith("com.browserstack.")
+                || p.startsWith("androidx.test.")
+                || p.equals("com.android.traceur")
+                || p.equals("com.android.vpndialogs")
+                || p.equals("com.android.stk")
+                || p.equals("com.android.egg")
+                || p.equals("com.android.printspooler")
+                || p.equals("com.android.bips")
+                || p.equals("com.android.companiondevicemanager")
+                || p.equals("com.android.dynsystem")
+                || p.equals("com.android.cellbroadcastreceiver")
+                || p.equals("com.android.htmlviewer")
+                || p.equals("com.android.wallpaper.livepicker")
+                || p.equals("com.android.managedprovisioning")
+                || p.equals("com.android.settings.intelligence");
+    }
+
+    private static int[] iconFingerprint16(Drawable d) {
+        if (d == null) return null;
+        try {
+            Bitmap b = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(b);
+            Rect old = d.copyBounds();
+            d.setBounds(0, 0, 16, 16);
+            d.draw(c);
+            d.setBounds(old);
+            int[] fp = new int[256];
+            b.getPixels(fp, 0, 16, 0, 0, 16, 16);
+            b.recycle();
+            return fp;
+        } catch (Throwable t) {
+            return null;
+        }
+    }
+
+    private static boolean isDefaultOrEmptyIcon(ResolveInfo ri, Drawable d, Drawable defDr, int[] defFp) {
+        if (ri != null && ri.activityInfo != null && ri.activityInfo.applicationInfo != null) {
+            if (ri.activityInfo.icon == 0 && ri.activityInfo.applicationInfo.icon == 0) {
+                return true;
+            }
+        }
+        if (d == null) return true;
+        if (defDr != null && d.getConstantState() != null && d.getConstantState().equals(defDr.getConstantState())) {
+            return true;
+        }
+        int[] fp = iconFingerprint16(d);
+        if (fp == null) return true;
+        int visible = 0;
+        for (int px : fp) {
+            if ((px >>> 24) > 16) visible++;
+        }
+        if (visible < 4) return true;
+        if (defFp != null && Arrays.equals(fp, defFp)) return true;
+        return false;
+    }
+
+    private static String mapPkgToLogoAsset(String pkg) {
+        if (pkg == null) return null;
+        switch (pkg) {
+            case "com.google.android.youtube.tv":
+            case "com.google.android.youtube.tvkids":
+            case "org.smarttube.stable":
+            case "com.liskovsoft.smarttubetv.beta":
+                return "com.google.android.youtube.tv.png";
+            case "com.netflix.ninja":
+                return "com.netflix.ninja.png";
+            case "com.disney.disneyplus":
+            case "in.startv.hotstar":
+                return "com.disney.disneyplus.png";
+            case "com.amazon.amazonvideo.livingroom":
+            case "com.amazon.avod.thirdpartyclient":
+                return "com.amazon.amazonvideo.livingroom.png";
+            case "com.apple.atve.androidtv.appletv":
+                return "com.apple.atve.androidtv.appletv.png";
+            case "com.spotify.tv.android":
+            case "com.spotify.music":
+                return "com.spotify.tv.android.png";
+            case "tv.twitch.android.app":
+                return "tv.twitch.android.app.png";
+            case "com.wbd.stream":
+            case "com.hbo.hbonow":
+                return "com.wbd.stream.png";
+            case "com.cbs.ca":
+            case "com.cbs.ott":
+                return "com.cbs.ca.png";
+            case "au.net.abc.iview":
+                return "au.net.abc.iview.png";
+            case "com.sbs.ondemand.tv":
+                return "com.sbs.ondemand.tv.png";
+            case "au.com.ninenow.ctv":
+                return "au.com.ninenow.ctv.png";
+            case "com.swm.live":
+                return "com.swm.live.png";
+            case "au.com.tenplay":
+                return "au.com.tenplay.png";
+            case "au.com.stan.and":
+                return "au.com.stan.and.png";
+            case "au.com.kayosports.tv":
+                return "au.com.kayosports.tv.png";
+            case "au.com.streamotion.ares.tv":
+                return "au.com.streamotion.ares.tv.png";
+            case "au.com.foxtel.atv":
+                return "au.com.foxtel.atv.png";
+            default:
+                return null;
+        }
+    }
+
+    private int tintFromDrawable(Drawable d, String pkg) {
+        if (d != null) {
+            try {
+                Bitmap b = Bitmap.createBitmap(16, 16, Bitmap.Config.ARGB_8888);
+                Rect old = d.copyBounds();
+                d.setBounds(0, 0, 16, 16);
+                d.draw(new Canvas(b));
+                d.setBounds(old);
+                long r = 0, g = 0, bl = 0, n = 0;
+                for (int y = 0; y < 16; y++) {
+                    for (int x = 0; x < 16; x++) {
+                        int p = b.getPixel(x, y);
+                        if (Color.alpha(p) < 128) continue;
+                        r += Color.red(p);
+                        g += Color.green(p);
+                        bl += Color.blue(p);
+                        n++;
+                    }
+                }
+                b.recycle();
+                if (n > 0) {
+                    float[] hsv = new float[3];
+                    Color.RGBToHSV((int) (r / n), (int) (g / n), (int) (bl / n), hsv);
+                    hsv[1] = Math.min(hsv[1], 0.8f);
+                    hsv[2] = Math.max(0.22f, Math.min(hsv[2], 0.55f));
+                    return Color.HSVToColor(hsv);
+                }
+            } catch (Throwable ignored) { }
+        }
+        return colorForPkg(pkg);
+    }
+
     private void pushAppIconPixels(AppEntry e) {
         if (!nativeLoaded || e == null) return;
         try {
-            final int w = 240, h = 144; // 5:3 Apple TV card aspect
-            Bitmap card = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            final int s = 192; // Crisp Apple squircle icon texture (1:1)
+            Bitmap card = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
             Canvas cv = new Canvas(card);
+            Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
             SharedPreferences hp = Profiles.homePrefs(this);
             int customTint = hp.getInt("icon_tint_" + e.key, 0);
 
-            Bitmap rawIcon = CustomMedia.getCustomAppIcon(this, e.key, e.pkg);
-            if (rawIcon == null && !e.pkg.isEmpty()) {
-                try (InputStream is = getAssets().open("app-logos/" + e.pkg + ".png")) {
-                    rawIcon = BitmapFactory.decodeStream(is);
+            Bitmap customBmp = CustomMedia.getCustomAppIcon(this, e.key, e.pkg);
+            if (customBmp != null) {
+                cv.drawBitmap(customBmp, null, new Rect(0, 0, s, s), p);
+                pushBitmapToNativeIcon(e.key, card);
+                return;
+            }
+
+            String assetLogo = mapPkgToLogoAsset(e.pkg);
+            if (assetLogo != null) {
+                try (InputStream is = getAssets().open("app-logos/" + assetLogo)) {
+                    Bitmap raw = BitmapFactory.decodeStream(is);
+                    if (raw != null) {
+                        if ("com.google.android.youtube.tv.png".equals(assetLogo)) {
+                            cv.drawColor(0xFFFFFFFF);
+                            int padX = Math.round(s * 0.16f);
+                            int badgeW = s - padX * 2;
+                            int badgeH = Math.round(badgeW * ((float) raw.getHeight() / Math.max(1, raw.getWidth())));
+                            int topY = (s - badgeH) / 2;
+                            cv.drawBitmap(raw, null, new Rect(padX, topY, padX + badgeW, topY + badgeH), p);
+                        } else {
+                            int z = 5;
+                            cv.drawBitmap(raw, null, new Rect(-z, -z, s + z, s + z), p);
+                        }
+                        raw.recycle();
+                        pushBitmapToNativeIcon(e.key, card);
+                        return;
+                    }
                 } catch (Throwable ignored) { }
             }
 
-            if (rawIcon != null) {
-                Rect dst = new Rect(0, 0, w, h);
-                Paint p = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG);
-                cv.drawBitmap(rawIcon, null, dst, p);
+            if (INPUTS_KEY.equals(e.key)) {
+                p.setShader(new LinearGradient(0, 0, 0, s, 0xFF6E6E73, 0xFF2C2C2E, Shader.TileMode.CLAMP));
+                cv.drawRect(0, 0, s, s, p);
+                Paint gp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                gp.setColor(Color.WHITE);
+                gp.setStyle(Paint.Style.STROKE);
+                gp.setStrokeWidth(s * 0.065f);
+                gp.setStrokeJoin(Paint.Join.ROUND);
+                gp.setStrokeCap(Paint.Cap.ROUND);
+                cv.drawRoundRect(s * 0.22f, s * 0.30f, s * 0.78f, s * 0.66f, s * 0.07f, s * 0.07f, gp);
+                cv.drawLine(s * 0.34f, s * 0.78f, s * 0.66f, s * 0.78f, gp);
+                cv.drawLine(s * 0.50f, s * 0.66f, s * 0.50f, s * 0.78f, gp);
+                pushBitmapToNativeIcon(e.key, card);
+                return;
+            }
+            if (PRESENT_KEY.equals(e.key)) {
+                Bitmap pb = com.eadxmz.ferrodeck.present.PresentIcon.banner(s, s);
+                if (pb != null) {
+                    cv.drawBitmap(pb, null, new Rect(0, 0, s, s), p);
+                    pb.recycle();
+                }
+                pushBitmapToNativeIcon(e.key, card);
+                return;
+            }
+
+            Drawable dr = e.iconDrawable;
+            if (dr == null && !e.pkg.isEmpty()) {
+                try { dr = getPackageManager().getApplicationIcon(e.pkg); } catch (Throwable ignored) { }
+            }
+
+            boolean isPlayStore = "com.android.vending".equals(e.pkg);
+            if (isPlayStore) {
+                cv.drawColor(0xFFFFFFFF);
             } else {
-                int bg1 = customTint != 0 ? customTint : colorForPkg(e.pkg);
-                int bg2 = darkenColor(bg1, 0.72f);
-                Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-                bgPaint.setShader(new LinearGradient(0, 0, w, h, bg1, bg2, Shader.TileMode.CLAMP));
-                cv.drawRect(0, 0, w, h, bgPaint);
+                int baseCol = customTint != 0 ? customTint : tintFromDrawable(dr, e.pkg);
+                float[] hsv = new float[3];
+                Color.colorToHSV(baseCol, hsv);
+                int topCol = Color.HSVToColor(new float[]{hsv[0], Math.min(1f, hsv[1] * 0.9f), Math.max(0.28f, Math.min(0.85f, hsv[2] * 1.35f))});
+                int botCol = Color.HSVToColor(new float[]{hsv[0], Math.min(1f, hsv[1]), Math.max(0.14f, Math.min(0.55f, hsv[2] * 0.85f))});
+                p.setShader(new LinearGradient(0, 0, 0, s, topCol, botCol, Shader.TileMode.CLAMP));
+                cv.drawRect(0, 0, s, s, p);
+                p.setShader(null);
+            }
 
-                Drawable dr = null;
-                if (INPUTS_KEY.equals(e.key)) {
-                    dr = null;
-                } else if (PRESENT_KEY.equals(e.key)) {
-                    Bitmap pb = com.eadxmz.ferrodeck.present.PresentIcon.banner(w, h);
-                    if (pb != null) cv.drawBitmap(pb, 0, 0, null);
-                } else if (!e.pkg.isEmpty()) {
-                    try { dr = getPackageManager().getApplicationIcon(e.pkg); } catch (Throwable ignored) { }
+            if (Build.VERSION.SDK_INT >= 26 && dr instanceof AdaptiveIconDrawable) {
+                AdaptiveIconDrawable aid = (AdaptiveIconDrawable) dr;
+                Drawable bgD = aid.getBackground();
+                Drawable fgD = aid.getForeground();
+                int inset = -Math.round(s * 0.24f);
+                if (bgD != null && !isPlayStore) {
+                    Rect old = bgD.copyBounds();
+                    bgD.setBounds(inset, inset, s - inset, s - inset);
+                    bgD.draw(cv);
+                    bgD.setBounds(old);
                 }
-
-                if (dr != null) {
-                    int iconSz = 88;
-                    int l = (w - iconSz) / 2, t = (h - iconSz) / 2;
-                    dr.setBounds(l, t, l + iconSz, t + iconSz);
-                    dr.draw(cv);
-                } else if (!PRESENT_KEY.equals(e.key)) {
-                    Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
-                    tp.setColor(Color.WHITE);
-                    tp.setTextAlign(Paint.Align.CENTER);
-                    tp.setTextSize(34f);
-                    tp.setTypeface(Ui.font(this, "display"));
-                    String glyph = INPUTS_KEY.equals(e.key) ? "HDMI" : (e.label.isEmpty() ? "?" : e.label.substring(0, 1).toUpperCase(Locale.US));
-                    cv.drawText(glyph, w / 2f, h / 2f + 12f, tp);
+                if (fgD != null) {
+                    Rect old = fgD.copyBounds();
+                    fgD.setBounds(inset, inset, s - inset, s - inset);
+                    fgD.draw(cv);
+                    fgD.setBounds(old);
                 }
+            } else if (dr != null) {
+                int rawW = Math.max(128, dr.getIntrinsicWidth());
+                int rawH = Math.max(128, dr.getIntrinsicHeight());
+                if (rawW > rawH * 1.35f) {
+                    Bitmap tmp = Bitmap.createBitmap(rawW, rawH, Bitmap.Config.ARGB_8888);
+                    Rect old = dr.copyBounds();
+                    dr.setBounds(0, 0, rawW, rawH);
+                    dr.draw(new Canvas(tmp));
+                    dr.setBounds(old);
+                    int cropSz = rawH;
+                    int sx = (rawW - cropSz) / 2;
+                    int z = 8;
+                    cv.drawBitmap(tmp, new Rect(sx, 0, sx + cropSz, cropSz), new Rect(-z, -z, s + z, s + z), p);
+                    tmp.recycle();
+                } else {
+                    Bitmap tmp = Bitmap.createBitmap(s, s, Bitmap.Config.ARGB_8888);
+                    Rect old = dr.copyBounds();
+                    dr.setBounds(0, 0, s, s);
+                    dr.draw(new Canvas(tmp));
+                    dr.setBounds(old);
+                    int[] px = new int[s * s];
+                    tmp.getPixels(px, 0, s, 0, 0, s, s);
+                    int minX = s, minY = s, maxX = 0, maxY = 0;
+                    for (int y = 0; y < s; y++) {
+                        for (int x = 0; x < s; x++) {
+                            if (Color.alpha(px[y * s + x]) > 32) {
+                                if (x < minX) minX = x;
+                                if (x > maxX) maxX = x;
+                                if (y < minY) minY = y;
+                                if (y > maxY) maxY = y;
+                            }
+                        }
+                    }
+                    if (maxX > minX && maxY > minY) {
+                        int bw = maxX - minX + 1, bh = maxY - minY + 1;
+                        boolean nearlySq = Math.abs(bw - bh) <= Math.max(bw, bh) * 0.18f;
+                        int inX = Math.max(6, Math.round(bw * 0.14f));
+                        int inY = Math.max(6, Math.round(bh * 0.14f));
+                        int cx0 = minX + inX, cy0 = minY + inY, cx1 = maxX - inX, cy1 = maxY - inY;
+                        boolean filledBody = nearlySq && cx1 > cx0 && cy1 > cy0
+                                && Color.alpha(px[cy0 * s + cx0]) > 200
+                                && Color.alpha(px[cy0 * s + cx1]) > 200
+                                && Color.alpha(px[cy1 * s + cx0]) > 200
+                                && Color.alpha(px[cy1 * s + cx1]) > 200;
+                        Rect srcRect = new Rect(minX, minY, maxX + 1, maxY + 1);
+                        if (filledBody) {
+                            int topEdge = px[(minY + inY) * s + (minX + bw / 2)];
+                            int botEdge = px[(maxY - inY) * s + (minX + bw / 2)];
+                            if (Color.alpha(topEdge) > 180 && Color.alpha(botEdge) > 180) {
+                                p.setShader(new LinearGradient(0, 0, 0, s, topEdge | 0xFF000000, botEdge | 0xFF000000, Shader.TileMode.CLAMP));
+                                cv.drawRect(0, 0, s, s, p);
+                                p.setShader(null);
+                            }
+                            int z = Math.round(s * 0.06f);
+                            cv.drawBitmap(tmp, srcRect, new Rect(-z, -z, s + z, s + z), p);
+                        } else {
+                            int pad = Math.round(s * 0.11f);
+                            cv.drawBitmap(tmp, srcRect, new Rect(pad, pad, s - pad, s - pad), p);
+                        }
+                    } else {
+                        cv.drawBitmap(tmp, 0, 0, p);
+                    }
+                    tmp.recycle();
+                }
+            } else {
+                Paint tp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                tp.setColor(Color.WHITE);
+                tp.setTextAlign(Paint.Align.CENTER);
+                tp.setTextSize(54f);
+                tp.setTypeface(Ui.font(this, "display"));
+                String g = e.label.isEmpty() ? "A" : e.label.substring(0, 1).toUpperCase(Locale.US);
+                cv.drawText(g, s / 2f, s / 2f + 18f, tp);
             }
 
             pushBitmapToNativeIcon(e.key, card);
+            card.recycle();
         } catch (Throwable ignored) { }
     }
 
@@ -1381,22 +1695,29 @@ public class MainActivity extends NativeActivity {
             }
 
             if (bg != null) {
-                Bitmap scaledBg = Bitmap.createScaledBitmap(bg, w, h, true);
+                Bitmap scaledBg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                new Canvas(scaledBg).drawBitmap(bg, null, new Rect(0, 0, w, h),
+                        new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG));
                 pushBitmapToNativeBackdrop(0, scaledBg);
 
-                Bitmap blurSrc = Bitmap.createScaledBitmap(scaledBg, 240, 135, true);
-                Bitmap blurred = Ui.blur(blurSrc, 240, 135, 10, 3);
+                Bitmap blurred = Ui.glassBackdrop(scaledBg, 240, 135);
                 if (blurred != null) {
-                    new Canvas(blurred).drawColor(0x980A0C12);
+                    new Canvas(blurred).drawColor(0x52080A12);
                     pushBitmapToNativeBackdrop(2, blurred);
+                    blurred.recycle();
                 }
+                scaledBg.recycle();
             }
             if (fg != null) {
-                Bitmap scaledFg = Bitmap.createScaledBitmap(fg, w, h, true);
+                Bitmap scaledFg = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                new Canvas(scaledFg).drawBitmap(fg, null, new Rect(0, 0, w, h),
+                        new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG));
                 pushBitmapToNativeBackdrop(1, scaledFg);
+                scaledFg.recycle();
             } else {
                 Bitmap empty = Bitmap.createBitmap(2, 2, Bitmap.Config.ARGB_8888);
                 pushBitmapToNativeBackdrop(1, empty);
+                empty.recycle();
             }
         } catch (Throwable t) {
             Log.w(TAG, "loadScene error: " + t.getMessage());
@@ -1417,20 +1738,52 @@ public class MainActivity extends NativeActivity {
         return bmp;
     }
 
+    /**
+     * Extracts exact unpremultiplied [R, G, B, A] byte order from any Android Bitmap into a flat
+     * byte array matching Slint SharedPixelBuffer::<Rgba8Pixel> + Image::from_rgba8.
+     */
+    private static byte[] bitmapToRgbaBytes(Bitmap bmp) {
+        if (bmp == null || bmp.isRecycled()) return null;
+        int w = bmp.getWidth(), h = bmp.getHeight();
+        if (w <= 0 || h <= 0) return null;
+        Bitmap src = bmp;
+        Bitmap temp = null;
+        if (src.getConfig() != Bitmap.Config.ARGB_8888) {
+            temp = src.copy(Bitmap.Config.ARGB_8888, false);
+            if (temp == null) {
+                temp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+                new Canvas(temp).drawBitmap(src, 0, 0, null);
+            }
+            src = temp;
+        }
+        int[] px = new int[w * h];
+        src.getPixels(px, 0, w, 0, 0, w, h);
+        if (temp != null) temp.recycle();
+        byte[] rgba = new byte[w * h * 4];
+        int j = 0;
+        for (int c : px) {
+            rgba[j++] = (byte) ((c >> 16) & 0xFF);
+            rgba[j++] = (byte) ((c >> 8) & 0xFF);
+            rgba[j++] = (byte) (c & 0xFF);
+            rgba[j++] = (byte) ((c >>> 24) & 0xFF);
+        }
+        return rgba;
+    }
+
     private void pushBitmapToNativeBackdrop(int targetId, Bitmap bmp) {
         if (bmp == null || !nativeLoaded) return;
-        int w = bmp.getWidth(), h = bmp.getHeight();
-        ByteBuffer buf = ByteBuffer.allocate(w * h * 4);
-        bmp.copyPixelsToBuffer(buf);
-        nativeOnBackdropPixels(targetId, w, h, buf.array());
+        byte[] rgba = bitmapToRgbaBytes(bmp);
+        if (rgba != null) {
+            nativeOnBackdropPixels(targetId, bmp.getWidth(), bmp.getHeight(), rgba);
+        }
     }
 
     private void pushBitmapToNativeIcon(String key, Bitmap bmp) {
         if (bmp == null || !nativeLoaded) return;
-        int w = bmp.getWidth(), h = bmp.getHeight();
-        ByteBuffer buf = ByteBuffer.allocate(w * h * 4);
-        bmp.copyPixelsToBuffer(buf);
-        nativeOnIconPixels(key, w, h, buf.array());
+        byte[] rgba = bitmapToRgbaBytes(bmp);
+        if (rgba != null) {
+            nativeOnIconPixels(key, bmp.getWidth(), bmp.getHeight(), rgba);
+        }
     }
 
     private void pushControlCenterJson() {
@@ -1516,7 +1869,7 @@ public class MainActivity extends NativeActivity {
                 arr.put(new JSONObject()
                         .put("id", p.id)
                         .put("name", p.name)
-                        .put("emoji", p.emoji)
+                        .put("emoji", Profiles.initials(p.name))
                         .put("color", String.format("#%06X", (0xFFFFFF & pCols[0])))
                         .put("active", cur != null && cur.id.equals(p.id)));
             }

@@ -67,6 +67,7 @@ pub struct AppEntryJson {
     pub other: bool,
     pub row: i32,
     pub special: bool,
+    pub plumbing: bool,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
