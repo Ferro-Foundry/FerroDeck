@@ -63,6 +63,15 @@ pub fn handle_key_event(
     }
 
     if key_code == KEY_BACK || key_code == KEY_ESCAPE {
+        if store.get_voice_visible() {
+            if action == ACTION_UP {
+                st.back_down_ms = None;
+                store.set_voice_visible(false);
+                store.set_voice_listening(false);
+                send_java("stop_voice", "", "");
+            }
+            return;
+        }
         if action == ACTION_DOWN {
             if repeat == 0 {
                 st.back_down_ms = Some(Instant::now());
@@ -134,8 +143,14 @@ fn handle_back(ui: &MainWindow, send_java: &dyn Fn(&str, &str, &str)) {
     let screen = store.get_screen().to_string();
     match screen.as_str() {
         "home" => {
-            store.set_home_section(2);
-            store.set_focus_idx(0);
+            let dock_len = visible_dock_apps(st).len() as i32;
+            if store.get_home_section() == 3 || (store.get_home_section() == 2 && store.get_focus_idx() == 902) {
+                store.set_home_section(2);
+                store.set_focus_idx(if dock_len > 0 { dock_len - 1 } else { 901 });
+            } else {
+                store.set_home_section(2);
+                store.set_focus_idx(0);
+            }
         }
         "control_center" => {
             if store.get_cc_view() != "grid" {
@@ -225,8 +240,19 @@ fn handle_ok(ui: &MainWindow, st: &RuntimeState, send_java: &dyn Fn(&str, &str, 
                         store.set_cc_focus_idx(0);
                         send_java("cc_wifi_scan", "", "");
                     }
-                    2 => send_java("refresh_home", "", ""),
-                    3 => send_java("open_voice", "", ""),
+                    2 => {
+                        store.set_refreshing(true);
+                        send_java("refresh_home", "", "");
+                    }
+                    3 => {
+                        if store.get_voice_visible() {
+                            store.set_voice_visible(false);
+                            store.set_voice_listening(false);
+                            send_java("stop_voice", "", "");
+                        } else {
+                            send_java("open_voice", "", "");
+                        }
+                    }
                     4 => {
                         store.set_screen("search".into());
                         store.set_modal_focus_idx(0);
@@ -259,13 +285,20 @@ fn handle_ok(ui: &MainWindow, st: &RuntimeState, send_java: &dyn Fn(&str, &str, 
                         store.set_modal_focus_idx(0);
                         send_java("recents_refresh", "", "");
                     } else if idx == 902 {
-                        store.set_screen("dashboard".into());
-                        store.set_modal_focus_idx(0);
+                        if !st.widgets.is_empty() {
+                            store.set_home_section(3);
+                            store.set_focus_idx(0);
+                        }
                     } else {
                         let dock = visible_dock_apps(st);
                         if let Some(app) = dock.get(idx as usize) {
                             send_java("launch_app", &app.key, "");
                         }
+                    }
+                }
+                3 => {
+                    if let Some(w) = st.widgets.get(idx as usize) {
+                        send_java("dash_open_detail", &w.id, "");
                     }
                 }
                 _ => {}
@@ -467,26 +500,37 @@ fn nav_home(store: &Store, st: &RuntimeState, key_code: i32) {
     let idx = store.get_focus_idx();
     let has_cw = !st.sync.continue_watching.is_empty();
     let dock_len = visible_dock_apps(st).len() as i32;
-    let dash_enabled = st.sync.dashboard_enabled && !st.widgets.is_empty();
+    let widgets_len = st.widgets.len() as i32;
+    let dash_enabled = st.sync.dashboard_enabled && widgets_len > 0;
 
     match key_code {
         KEY_DPAD_LEFT => {
-            if idx == 900 {
-                store.set_focus_idx(901);
-            } else if idx == 901 {
-                store.set_focus_idx(if dash_enabled { 902 } else if dock_len > 0 { dock_len - 1 } else { 901 });
-            } else if idx == 902 {
-                if dock_len > 0 {
-                    store.set_focus_idx(dock_len - 1);
-                }
-            } else if idx > 0 && idx < 900 {
+            if sec == 0 && idx > 0 {
                 store.set_focus_idx(idx - 1);
+            } else if sec == 1 && idx > 0 {
+                store.set_focus_idx(idx - 1);
+            } else if sec == 3 && idx > 0 {
+                store.set_focus_idx(idx - 1);
+            } else if sec == 2 {
+                if idx == 900 {
+                    store.set_focus_idx(901);
+                } else if idx == 901 {
+                    store.set_focus_idx(if dash_enabled { 902 } else if dock_len > 0 { dock_len - 1 } else { 901 });
+                } else if idx == 902 {
+                    if dock_len > 0 {
+                        store.set_focus_idx(dock_len - 1);
+                    }
+                } else if idx > 0 && idx < 900 {
+                    store.set_focus_idx(idx - 1);
+                }
             }
         }
         KEY_DPAD_RIGHT => {
             if sec == 0 && idx < 7 {
                 store.set_focus_idx(idx + 1);
             } else if sec == 1 && idx + 1 < st.sync.continue_watching.len() as i32 {
+                store.set_focus_idx(idx + 1);
+            } else if sec == 3 && idx + 1 < widgets_len {
                 store.set_focus_idx(idx + 1);
             } else if sec == 2 {
                 if idx == 902 {
@@ -501,8 +545,19 @@ fn nav_home(store: &Store, st: &RuntimeState, key_code: i32) {
             }
         }
         KEY_DPAD_UP => {
-            if sec == 2 {
-                if idx >= 900 && dock_len > 0 {
+            if sec == 3 {
+                if has_cw {
+                    store.set_home_section(1);
+                    store.set_focus_idx(0);
+                } else {
+                    store.set_home_section(0);
+                    store.set_focus_idx(0);
+                }
+            } else if sec == 2 {
+                if idx == 902 && dash_enabled {
+                    store.set_home_section(3);
+                    store.set_focus_idx(0);
+                } else if idx >= 900 && dock_len > 0 {
                     store.set_focus_idx(0);
                 } else if has_cw {
                     store.set_home_section(1);
@@ -528,6 +583,9 @@ fn nav_home(store: &Store, st: &RuntimeState, key_code: i32) {
             } else if sec == 1 {
                 store.set_home_section(2);
                 store.set_focus_idx(if dock_len > 0 { 0 } else if dash_enabled { 902 } else { 900 });
+            } else if sec == 3 {
+                store.set_home_section(2);
+                store.set_focus_idx(if dash_enabled { 902 } else if dock_len > 0 { 0 } else { 901 });
             } else if sec == 2 {
                 // D-Pad Down from floating dock opens full-screen frosted All Apps drawer
                 store.set_screen("other_apps".into());

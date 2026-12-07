@@ -9,6 +9,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -37,6 +38,8 @@ import java.nio.charset.StandardCharsets;
 public final class AppUpdater {
     public static final String GITHUB_API_LATEST =
             "https://api.github.com/repos/Ferro-Foundry/FerroDeck/releases/latest";
+    public static final String GITHUB_API_RELEASES =
+            "https://api.github.com/repos/Ferro-Foundry/FerroDeck/releases?per_page=10";
     public static final String GITHUB_FALLBACK_APK =
             "https://github.com/Ferro-Foundry/FerroDeck/releases/latest/download/ferrodeck.apk";
 
@@ -79,16 +82,19 @@ public final class AppUpdater {
         prefs(c).edit().putBoolean(KEY_AUTO_UPDATE, enabled).apply();
     }
 
+    @SuppressWarnings("deprecation")
     public static String getCurrentVersion(Context c) {
-        if (c == null) return "2.3.0";
+        if (c == null) return "";
         try {
-            PackageInfo pi = c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
+            PackageInfo pi = Build.VERSION.SDK_INT >= 33
+                    ? c.getPackageManager().getPackageInfo(c.getPackageName(), PackageManager.PackageInfoFlags.of(0))
+                    : c.getPackageManager().getPackageInfo(c.getPackageName(), 0);
             if (pi != null && pi.versionName != null && !pi.versionName.isEmpty()) {
                 return pi.versionName;
             }
         } catch (Throwable ignored) {
         }
-        return "2.3.0";
+        return "";
     }
 
     public static String getCachedLatestVersion(Context c) {
@@ -148,36 +154,32 @@ public final class AppUpdater {
     }
 
     /**
-     * Queries GitHub Releases API for the latest release version and APK download URL.
+     * Queries GitHub Releases API (`/releases/latest`, falling back to `/releases`)
+     * and resolves the latest APK asset cleanly, handling unpublished repos gracefully.
      */
     public static void checkForUpdates(Context c, CheckCallback cb) {
         if (c == null) return;
         final Context appCtx = c.getApplicationContext();
         checking = true;
         new Thread(() -> {
-            HttpURLConnection conn = null;
             try {
-                URL url = new URL(GITHUB_API_LATEST);
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("GET");
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(10000);
-                conn.setRequestProperty("Accept", "application/vnd.github+json");
-                conn.setRequestProperty("User-Agent", "FerroDeck-Updater");
-
-                int code = conn.getResponseCode();
-                if (code != 200) {
-                    throw new Exception("HTTP " + code);
-                }
-                StringBuilder sb = new StringBuilder();
-                try (BufferedReader br = new BufferedReader(
-                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        sb.append(line).append('\n');
+                JSONObject json = null;
+                int latestCode = httpGetReleaseObject(GITHUB_API_LATEST);
+                if (latestCode == 200) {
+                    json = lastReleaseObject;
+                } else if (latestCode == 404) {
+                    json = fetchFirstPublishedRelease(GITHUB_API_RELEASES);
+                    if (json == null) {
+                        checking = false;
+                        if (cb != null) {
+                            MAIN.post(() -> cb.onResult(true, "", "", false, "No release published yet"));
+                        }
+                        return;
                     }
+                } else {
+                    throw new Exception("HTTP " + latestCode);
                 }
-                JSONObject json = new JSONObject(sb.toString());
+
                 String tag = json.optString("tag_name", "").trim();
                 if (tag.isEmpty()) {
                     tag = json.optString("name", "").trim();
@@ -217,10 +219,66 @@ public final class AppUpdater {
                 if (cb != null) {
                     MAIN.post(() -> cb.onResult(false, getCachedLatestVersion(appCtx), getCachedDownloadUrl(appCtx), false, err));
                 }
-            } finally {
-                if (conn != null) conn.disconnect();
             }
         }, "github-update-check").start();
+    }
+
+    private static volatile JSONObject lastReleaseObject;
+
+    private static int httpGetReleaseObject(String endpoint) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(endpoint).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("User-Agent", "FerroDeck-Updater");
+            int code = conn.getResponseCode();
+            if (code == 200) {
+                StringBuilder sb = new StringBuilder();
+                try (BufferedReader br = new BufferedReader(
+                        new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line).append('\n');
+                }
+                lastReleaseObject = new JSONObject(sb.toString());
+            }
+            return code;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private static JSONObject fetchFirstPublishedRelease(String endpoint) throws Exception {
+        HttpURLConnection conn = null;
+        try {
+            conn = (HttpURLConnection) new URL(endpoint).openConnection();
+            conn.setRequestMethod("GET");
+            conn.setConnectTimeout(10000);
+            conn.setReadTimeout(10000);
+            conn.setRequestProperty("Accept", "application/vnd.github+json");
+            conn.setRequestProperty("User-Agent", "FerroDeck-Updater");
+            int code = conn.getResponseCode();
+            if (code == 404) return null;
+            if (code != 200) throw new Exception("HTTP " + code);
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(
+                    new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line).append('\n');
+            }
+            JSONArray arr = new JSONArray(sb.toString());
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject rel = arr.optJSONObject(i);
+                if (rel != null && !rel.optBoolean("draft", false)) {
+                    return rel;
+                }
+            }
+            return null;
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
     }
 
     public static File getUpdatesFolder(Context c) {
@@ -393,6 +451,8 @@ public final class AppUpdater {
                         downloadUrl,
                         getCachedChangelog(activity),
                         onUiRefresh);
+            } else if (errorMsg != null && !errorMsg.isEmpty()) {
+                Toast.makeText(activity, errorMsg, Toast.LENGTH_SHORT).show();
             } else {
                 Toast.makeText(activity,
                         I18n.resourceString(activity, R.string.message_update_current, cur),

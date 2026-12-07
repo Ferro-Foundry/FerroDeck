@@ -158,13 +158,14 @@ export global Store {
     in-out property <string> clock-style: "duo";
     in-out property <string> clock-align: "dynamic";
     in-out property <bool> clock-24h: true;
-    in-out property <string> time-text: "12:00";
-    in-out property <string> date-text: "Saturday, Dec 6";
+    in-out property <string> time-text: "";
+    in-out property <string> date-text: "";
     in-out property <int> dock-scale-pct: 100;
     in-out property <int> dock-rows: 1;
     in-out property <bool> dashboard-enabled: true;
     in-out property <bool> setup-done: true;
-    in-out property <string> version-text: "2.3.0";
+    in-out property <string> version-text: "";
+    in-out property <bool> refreshing: false;
 
     // Status bar & Profile telemetry
     in-out property <string> wifi-status: "Wi-Fi";

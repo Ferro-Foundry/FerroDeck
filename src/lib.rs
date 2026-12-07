@@ -46,6 +46,8 @@ struct UiContext {
     ui: Weak<MainWindow>,
     state: RuntimeState,
     toast_timer: Timer,
+    refresh_timer: Timer,
+    sync_timer: Timer,
 }
 
 thread_local! {
@@ -80,6 +82,8 @@ pub fn android_main(app: slint::android::AndroidApp) {
             ui: weak.clone(),
             state: RuntimeState::default(),
             toast_timer: Timer::default(),
+            refresh_timer: Timer::default(),
+            sync_timer: Timer::default(),
         });
     });
 
@@ -88,6 +92,35 @@ pub fn android_main(app: slint::android::AndroidApp) {
     });
 
     send_to_java("init_sync", "", "");
+
+    // Ensure startup state sync retries smoothly until Java/Slint event loop handshake completes
+    UI_CTX.with(|cell| {
+        if let Some(ctx) = cell.borrow().as_ref() {
+            let mut ticks = 0u32;
+            ctx.sync_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
+                ticks += 1;
+                let done = UI_CTX.with(|c| {
+                    let b = c.borrow();
+                    match b.as_ref() {
+                        Some(st) => {
+                            if !st.state.synced_once && ticks <= 24 {
+                                send_to_java("init_sync", "", "");
+                            }
+                            st.state.synced_once || ticks >= 24
+                        }
+                        None => true,
+                    }
+                });
+                if done {
+                    UI_CTX.with(|c| {
+                        if let Some(st) = c.borrow().as_ref() {
+                            st.sync_timer.stop();
+                        }
+                    });
+                }
+            });
+        }
+    });
 
     if let Err(e) = ui.run() {
         log::error!("Slint run loop exited with error: {e:?}");
@@ -107,8 +140,39 @@ fn handle_store_dispatch(cmd: &str, arg1: &str, arg2: &str) {
                 send_to_java("back_to_external", "", "");
             }
             "open_dashboard" => {
-                store.set_screen("dashboard".into());
-                store.set_modal_focus_idx(0);
+                store.set_screen("home".into());
+                if store.get_home_section() == 3 {
+                    let dock_len = crate::nav::visible_dock_apps(&ctx.state).len() as i32;
+                    store.set_home_section(2);
+                    store.set_focus_idx(if dock_len > 0 { dock_len - 1 } else { 901 });
+                } else {
+                    store.set_home_section(3);
+                    store.set_focus_idx(0);
+                }
+            }
+            "open_voice" => {
+                if store.get_voice_visible() {
+                    store.set_voice_visible(false);
+                    store.set_voice_listening(false);
+                    send_to_java("stop_voice", "", "");
+                } else {
+                    send_to_java("open_voice", "", "");
+                }
+            }
+            "stop_voice" => {
+                store.set_voice_visible(false);
+                store.set_voice_listening(false);
+                send_to_java("stop_voice", "", "");
+            }
+            "refresh_home" => {
+                store.set_refreshing(true);
+                send_to_java("refresh_home", "", "");
+                let w = ctx.ui.clone();
+                ctx.refresh_timer.start(TimerMode::SingleShot, Duration::from_millis(1200), move || {
+                    if let Some(u) = w.upgrade() {
+                        u.global::<Store>().set_refreshing(false);
+                    }
+                });
             }
             "open_other_apps" => {
                 store.set_screen("other_apps".into());
@@ -265,6 +329,7 @@ pub fn on_ui_event(ev: UiEvent) {
                 }
             }
             UiEvent::StateSync(sync) => {
+                ctx.state.synced_once = true;
                 ctx.state.sync = sync.clone();
                 store.set_setup_done(sync.setup_done);
                 store.set_look_mode(sync.look_mode.into());
@@ -280,7 +345,8 @@ pub fn on_ui_event(ev: UiEvent) {
                 store.set_version_text(sync.version.into());
                 store.set_wifi_status(sync.wifi_status.into());
                 store.set_has_ethernet(sync.has_ethernet);
-                store.set_weather_temp(sync.weather_temp.into());
+                let wtemp = if sync.weather_temp.is_empty() { "--°".to_string() } else { sync.weather_temp };
+                store.set_weather_temp(wtemp.into());
                 store.set_weather_city(sync.weather_city.into());
                 store.set_weather_desc(sync.weather_desc.into());
                 store.set_profile_name(sync.profile_name.into());
@@ -438,11 +504,17 @@ pub fn on_ui_event(ev: UiEvent) {
             }
             UiEvent::Weather(wx) => {
                 ctx.state.weather = wx.clone();
-                store.set_wx_place(wx.place.into());
-                store.set_wx_temp(wx.temp.into());
-                store.set_wx_desc(wx.desc.into());
+                ctx.state.sync.weather_temp = wx.temp.clone();
+                ctx.state.sync.weather_city = wx.place.clone();
+                ctx.state.sync.weather_desc = wx.desc.clone();
+                store.set_wx_place(wx.place.clone().into());
+                store.set_wx_temp(wx.temp.clone().into());
+                store.set_wx_desc(wx.desc.clone().into());
                 store.set_wx_high_low(wx.high_low.into());
                 store.set_wx_unit(wx.unit.into());
+                store.set_weather_temp(wx.temp.into());
+                store.set_weather_city(wx.place.into());
+                store.set_weather_desc(wx.desc.into());
                 let hrs: Vec<WeatherHourItem> = wx
                     .hours
                     .into_iter()
@@ -584,10 +656,14 @@ pub fn on_ui_event(ev: UiEvent) {
             UiEvent::UpdateResult(res) => {
                 ctx.state.update_status = if !res.success {
                     if res.error.is_empty() { "Check failed".into() } else { res.error }
+                } else if !res.error.is_empty() && res.latest.is_empty() {
+                    res.error
                 } else if res.available {
                     format!("Update Ready: v{}", res.latest)
-                } else {
+                } else if !res.current.is_empty() {
                     format!("Up to date (v{})", res.current)
+                } else {
+                    "Up to date".into()
                 };
                 if store.get_screen() == "settings" {
                     rebuild_settings_rows(&ui, &ctx.state);

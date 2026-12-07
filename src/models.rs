@@ -271,6 +271,7 @@ pub struct RuntimeState {
     pub recents: Vec<RecentJson>,
     pub profiles: Vec<ProfileJson>,
     pub update_status: String,
+    pub synced_once: bool,
     pub ok_down_ms: Option<std::time::Instant>,
     pub back_down_ms: Option<std::time::Instant>,
 }
@@ -287,7 +288,7 @@ impl Default for RuntimeState {
                 dock_scale_pct: 100,
                 dock_rows: 1,
                 dashboard_enabled: true,
-                version: "2.3.0".into(),
+                version: String::new(),
                 ..Default::default()
             },
             apps: Vec::new(),
@@ -302,6 +303,7 @@ impl Default for RuntimeState {
             recents: Vec::new(),
             profiles: Vec::new(),
             update_status: "Press OK to check GitHub Releases".into(),
+            synced_once: false,
             ok_down_ms: None,
             back_down_ms: None,
         }

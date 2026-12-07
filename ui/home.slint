@@ -1,34 +1,38 @@
-import { Theme, Store, AppItem, CwItem } from "theme.slint";
+import { Theme, Store, AppItem, CwItem, WidgetCard } from "theme.slint";
 import { VectorIcon, LiquidGlassPanel, StatusPillChip, AppTileCard } from "components.slint";
 
 component DockUtilityTile inherits Rectangle {
     in property <string> icon-name: "grid";
     in property <bool> focused: false;
+    in property <bool> expanded: false;
     in property <length> tile-size: 64px;
+    out property <bool> hovered: ta.has-hover;
     callback clicked();
 
     width: root.tile-size;
     height: root.tile-size;
 
-    TouchArea {
+    ta := TouchArea {
         clicked => { root.clicked(); }
     }
 
     Rectangle {
         x: 0;
-        y: root.focused ? -4px : 0px;
+        y: 0px;
         width: root.tile-size;
         height: root.tile-size;
         border-radius: root.tile-size * 0.24;
         clip: true;
-        background: root.focused ? #ffffffff : #ffffff1f;
+        background: root.focused ? #ffffffff
+                  : root.expanded ? #38bdf844
+                  : #ffffff1f;
         border-width: root.focused ? 2.5px : 1px;
-        border-color: root.focused ? #ffffffff : #ffffff38;
+        border-color: root.focused ? #ffffffff : (root.expanded ? #38bdf8bb : #ffffff38);
         drop-shadow-blur: root.focused ? 22px : 6px;
         drop-shadow-color: root.focused ? #ffffff66 : #00000044;
 
-        animate y { duration: 130ms; easing: ease-out; }
         animate background { duration: 130ms; easing: ease-out; }
+        animate border-color { duration: 130ms; easing: ease-out; }
 
         VectorIcon {
             x: (parent.width - self.width) / 2;
@@ -41,15 +45,150 @@ component DockUtilityTile inherits Rectangle {
     }
 }
 
+export component VoiceListeningPill inherits Rectangle {
+    height: 34px;
+    clip: true;
+    border-radius: 17px;
+    background: Store.voice-listening ? #112238e6 : #141824eb;
+    border-width: 1px;
+    border-color: Store.voice-listening ? #38bdf8cc : #ffffff48;
+    drop-shadow-blur: 14px;
+    drop-shadow-color: Store.voice-listening ? #38bdf844 : #00000066;
+
+    private property <string> display-label:
+        Store.voice-body != "" ? Store.voice-body
+      : (Store.voice-title != "" ? Store.voice-title : "Listening...");
+
+    TouchArea {
+        clicked => { Store.dispatch("stop_voice", "", ""); }
+    }
+
+    HorizontalLayout {
+        padding-left: 9px;
+        padding-right: 11px;
+        spacing: 7px;
+        alignment: center;
+
+        Rectangle {
+            width: 20px;
+            height: 34px;
+            Rectangle {
+                x: 0;
+                y: (parent.height - self.height) / 2;
+                width: 20px;
+                height: 20px;
+                border-radius: 10px;
+                background: Store.voice-listening ? Theme.accent-blue : #ffffff2c;
+                VectorIcon {
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
+                    width: 12px;
+                    height: 12px;
+                    icon: "mic";
+                    icon-color: #ffffff;
+                }
+            }
+        }
+
+        Text {
+            text: root.display-label;
+            font-family: Theme.font-regular;
+            font-weight: 600;
+            font-size: 12px;
+            color: #ffffff;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: 170px;
+        }
+
+        if Store.voice-listening : Rectangle {
+            width: 16px;
+            height: 34px;
+            Rectangle {
+                x: 0;
+                y: (parent.height - (8px + Store.voice-level * 10px)) / 2;
+                width: 3px;
+                height: 8px + Store.voice-level * 10px;
+                border-radius: 1.5px;
+                background: Theme.accent-blue;
+                animate height { duration: 90ms; }
+            }
+            Rectangle {
+                x: 6px;
+                y: (parent.height - (12px + Store.voice-level * 12px)) / 2;
+                width: 3px;
+                height: 12px + Store.voice-level * 12px;
+                border-radius: 1.5px;
+                background: #ffffff;
+                animate height { duration: 90ms; }
+            }
+            Rectangle {
+                x: 12px;
+                y: (parent.height - (8px + Store.voice-level * 10px)) / 2;
+                width: 3px;
+                height: 8px + Store.voice-level * 10px;
+                border-radius: 1.5px;
+                background: Theme.accent-blue;
+                animate height { duration: 90ms; }
+            }
+        }
+    }
+}
+
 export component HomeScreen inherits Rectangle {
     width: 100%;
     height: 100%;
     clip: true;
 
-    private property <length> base-dock-tile: clamp(root.height * 0.145, 50px, 72px);
-    private property <length> dock-tile-s: min(86px, (root.base-dock-tile * clamp(Store.dock-scale-pct, 60, 140)) / 100);
+    private property <length> dock-gap: 10px;
+    private property <length> dock-pad: 10px;
+    private property <int> dock-n: Store.dock-row0.length;
+    private property <bool> has-widgets-btn: Store.dashboard-enabled && Store.widgets.length > 0;
+    private property <int> util-count: root.has-widgets-btn ? 3 : 2;
+    private property <int> total-tiles: root.dock-n + root.util-count;
+    private property <length> divider-span: root.dock-n > 0 ? (root.dock-gap + 1px + root.dock-gap) : 0px;
+    private property <length> fixed-overhead:
+        root.dock-pad * 2
+        + max(0, root.dock-n - 1) * root.dock-gap
+        + root.divider-span
+        + max(0, root.util-count - 1) * root.dock-gap;
+    private property <length> max-fit-tile:
+        root.total-tiles > 0 ? max(36px, (root.width - 32px - root.fixed-overhead) / root.total-tiles) : 64px;
+    private property <length> base-dock-tile: clamp(root.height * 0.145, 50px, 70px);
+    private property <length> dock-tile-s: min(root.max-fit-tile, min(84px, (root.base-dock-tile * clamp(Store.dock-scale-pct, 60, 140)) / 100));
+    private property <length> dock-pill-w:
+        root.dock-pad * 2
+        + root.dock-n * root.dock-tile-s
+        + max(0, root.dock-n - 1) * root.dock-gap
+        + root.divider-span
+        + root.util-count * root.dock-tile-s
+        + max(0, root.util-count - 1) * root.dock-gap;
+    private property <length> util-start-off:
+        root.dock-pad + (root.dock-n > 0 ? (root.dock-n * root.dock-tile-s + (root.dock-n - 1) * root.dock-gap + root.divider-span) : 0px);
+    private property <length> focused-dock-offset-x:
+        Store.focus-idx == 902 ? (root.util-start-off + root.dock-tile-s * 0.5)
+      : Store.focus-idx == 901 ? (root.util-start-off + (root.has-widgets-btn ? 1 : 0) * (root.dock-tile-s + root.dock-gap) + root.dock-tile-s * 0.5)
+      : Store.focus-idx == 900 ? (root.util-start-off + (root.has-widgets-btn ? 2 : 1) * (root.dock-tile-s + root.dock-gap) + root.dock-tile-s * 0.5)
+      : (Store.focus-idx >= 0 && Store.focus-idx < root.dock-n)
+        ? (root.dock-pad + Store.focus-idx * (root.dock-tile-s + root.dock-gap) + root.dock-tile-s * 0.5)
+      : (root.dock-pill-w * 0.5);
+    private property <length> focused-tile-cx: (root.width - root.dock-pill-w) / 2 + root.focused-dock-offset-x;
+
     private property <length> dock-pill-bottom: 16px;
     private property <length> dock-pill-h: root.dock-tile-s + 18px;
+
+    private property <bool> show-widgets-row:
+        !Store.ambient-mode
+        && root.has-widgets-btn
+        && (Store.home-section == 3
+            || (Store.home-section == 2 && Store.focus-idx == 902)
+            || dock-widgets-btn.hovered);
+
+    private property <length> w-card-w: clamp((root.width - 72px) / 3.1, 206px, 268px);
+    private property <length> w-card-h: 92px;
+    private property <length> w-gap: 10px;
+    private property <length> w-total-w: max(0px, Store.widgets.length * (root.w-card-w + root.w-gap) - root.w-gap);
+
     private property <string> focused-dock-label:
         Store.home-section != 2 ? ""
       : Store.focus-idx == 900 ? "All Apps"
@@ -154,9 +293,9 @@ export component HomeScreen inherits Rectangle {
     // Compact bottom edge vignette behind floating dock pill
     if !Store.ambient-mode : Rectangle {
         x: 0;
-        y: parent.height - (root.dock-pill-h + 88px);
+        y: parent.height - (root.dock-pill-h + 96px);
         width: 100%;
-        height: root.dock-pill-h + 88px;
+        height: root.dock-pill-h + 96px;
         background: @linear-gradient(180deg, #00000000 0%, #05060a66 55%, #05060ac8 100%);
     }
 
@@ -167,11 +306,11 @@ export component HomeScreen inherits Rectangle {
         clicked => { Store.ambient-mode = false; }
     }
 
-    // Layer 3a: Top Status Bar
+    // Layer 3a: Compact Top Status Bar (icon-only actions, data-only pills, inline Voice pill)
     if !Store.ambient-mode : HorizontalLayout {
-        x: 22px;
+        x: 20px;
         y: 12px;
-        width: parent.width - 44px;
+        width: parent.width - 40px;
         height: 34px;
         alignment: space-between;
 
@@ -180,18 +319,21 @@ export component HomeScreen inherits Rectangle {
             StatusPillChip {
                 icon-name: "person";
                 text: Store.profile-name;
+                max-width: 120px;
                 focused: Store.home-section == 0 && Store.focus-idx == 0;
                 clicked => { Store.dispatch("open_profiles", "", ""); }
             }
             StatusPillChip {
                 icon-name: Store.has-ethernet ? "ethernet" : "wifi";
                 text: Store.wifi-status;
+                max-width: 132px;
                 focused: Store.home-section == 0 && Store.focus-idx == 1;
                 clicked => { Store.dispatch("open_control_center", "wifi", ""); }
             }
             StatusPillChip {
                 icon-name: "refresh";
                 text: "";
+                active-tint: Store.refreshing;
                 focused: Store.home-section == 0 && Store.focus-idx == 2;
                 clicked => { Store.dispatch("refresh_home", "", ""); }
             }
@@ -199,28 +341,33 @@ export component HomeScreen inherits Rectangle {
 
         HorizontalLayout {
             spacing: 6px;
+
+            if Store.voice-visible && Store.screen == "home" : VoiceListeningPill {
+                max-width: min(240px, root.width * 0.34);
+            }
+
             StatusPillChip {
                 icon-name: "mic";
-                text: "Assistant";
+                text: "";
                 accent-mic: true;
                 focused: Store.home-section == 0 && Store.focus-idx == 3;
                 clicked => { Store.dispatch("open_voice", "", ""); }
             }
             StatusPillChip {
                 icon-name: "search";
-                text: "Search";
+                text: "";
                 focused: Store.home-section == 0 && Store.focus-idx == 4;
                 clicked => { Store.dispatch("open_search", "", ""); }
             }
             StatusPillChip {
                 icon-name: "weather";
-                text: Store.weather-temp;
+                text: Store.weather-temp == "" ? "--°" : Store.weather-temp;
                 focused: Store.home-section == 0 && Store.focus-idx == 5;
                 clicked => { Store.dispatch("open_weather", "", ""); }
             }
             StatusPillChip {
                 icon-name: "controls";
-                text: "Control";
+                text: "";
                 focused: Store.home-section == 0 && Store.focus-idx == 6;
                 clicked => { Store.dispatch("open_control_center", "", ""); }
             }
@@ -233,18 +380,122 @@ export component HomeScreen inherits Rectangle {
         }
     }
 
-    // Layer 3b: Optional compact Continue Watching shelf (only shown when non-empty)
+    // Layer 3b: Single Horizontal Widgets Row above Dock (smooth hover/focus-to-row tvOS style)
+    Rectangle {
+        x: 20px;
+        y: parent.height - root.dock-pill-h - root.dock-pill-bottom - (root.show-widgets-row ? 106px : 86px);
+        width: parent.width - 40px;
+        height: root.show-widgets-row ? 98px : 0px;
+        opacity: root.show-widgets-row ? 1.0 : 0.0;
+        clip: true;
+
+        animate height { duration: 180ms; easing: ease-out; }
+        animate opacity { duration: 160ms; easing: ease-out; }
+        animate y { duration: 180ms; easing: ease-out; }
+
+        w-flick := Flickable {
+            width: 100%;
+            height: 98px;
+            interactive: true;
+            content-width: root.w-total-w;
+            content-height: self.height;
+            content-x: Store.home-section == 3
+                ? -clamp(Store.focus-idx * (root.w-card-w + root.w-gap) - self.width * 0.34, 0px, max(0px, root.w-total-w - self.width))
+                : 0px;
+
+            animate content-x { duration: 160ms; easing: ease-out; }
+
+            Rectangle {
+                width: max(w-flick.width, root.w-total-w);
+                height: 94px;
+                y: 2px;
+
+                for w[i] in Store.widgets : LiquidGlassPanel {
+                    x: i * (root.w-card-w + root.w-gap);
+                    y: 0;
+                    width: root.w-card-w;
+                    height: root.w-card-h;
+                    corner-radius: 16px;
+                    focused: Store.home-section == 3 && Store.focus-idx == i;
+
+                    TouchArea {
+                        clicked => {
+                            Store.home-section = 3;
+                            Store.focus-idx = i;
+                            Store.dispatch("dash_open_detail", w.id, "");
+                        }
+                    }
+
+                    VerticalLayout {
+                        padding-left: 12px;
+                        padding-right: 12px;
+                        padding-top: 9px;
+                        padding-bottom: 9px;
+                        spacing: 3px;
+
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: space-between;
+                            Text {
+                                horizontal-stretch: 1;
+                                text: w.header;
+                                font-family: Theme.font-regular;
+                                font-weight: 700;
+                                font-size: 9.5px;
+                                letter-spacing: 0.6px;
+                                color: w.accent;
+                                overflow: elide;
+                            }
+                            if w.badge != "" : Text {
+                                max-width: 106px;
+                                text: w.badge;
+                                font-size: 9.5px;
+                                font-weight: 600;
+                                color: #ffffffaa;
+                                horizontal-alignment: right;
+                                overflow: elide;
+                            }
+                        }
+                        Text {
+                            text: w.title;
+                            font-family: Theme.font-regular;
+                            font-weight: 700;
+                            font-size: 13px;
+                            color: #ffffff;
+                            overflow: elide;
+                        }
+                        if w.line1 != "" : Text {
+                            text: w.line1;
+                            font-size: 11px;
+                            color: #ffffffcc;
+                            overflow: elide;
+                        }
+                        if w.line2 != "" : Text {
+                            text: w.line2;
+                            font-size: 10px;
+                            color: #ffffff90;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // Layer 3c: Optional compact Continue Watching shelf (above dock/widgets row when non-empty)
     if !Store.ambient-mode && Store.cw-items.length > 0 : HorizontalLayout {
         x: 24px;
-        y: parent.height - root.dock-pill-h - root.dock-pill-bottom - 94px;
+        y: parent.height - root.dock-pill-h - root.dock-pill-bottom - (root.show-widgets-row ? 168px : 92px);
         width: parent.width - 48px;
-        height: 54px;
+        height: 52px;
         alignment: center;
         spacing: 8px;
 
+        animate y { duration: 180ms; easing: ease-out; }
+
         for cw[i] in Store.cw-items : Rectangle {
             width: 164px;
-            height: 54px;
+            height: 52px;
             border-radius: 14px;
             clip: true;
             background: (Store.home-section == 1 && Store.focus-idx == i) ? #ffffffff : #101420cc;
@@ -278,92 +529,95 @@ export component HomeScreen inherits Rectangle {
         }
     }
 
-    // Layer 3c: Focused App Floating Label Tooltip Pill
-    if !Store.ambient-mode && root.focused-dock-label != "" : HorizontalLayout {
-        x: 0;
-        y: parent.height - root.dock-pill-h - root.dock-pill-bottom - 32px;
-        width: 100%;
+    // Layer 3d: Focused App Floating Label Tooltip Pill (anchored directly above focused dock item)
+    if !Store.ambient-mode && !root.show-widgets-row && root.focused-dock-label != "" : Rectangle {
+        x: clamp(root.focused-tile-cx - self.width / 2, 16px, parent.width - self.width - 16px);
+        y: parent.height - root.dock-pill-h - root.dock-pill-bottom - 30px;
         height: 24px;
-        alignment: center;
+        border-radius: 12px;
+        background: #0d111bd8;
+        border-width: 1px;
+        border-color: #ffffff38;
 
-        Rectangle {
-            height: 24px;
-            border-radius: 12px;
-            background: #0d111bd4;
-            border-width: 1px;
-            border-color: #ffffff34;
+        animate x { duration: 140ms; easing: ease-out; }
 
-            HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                alignment: center;
-                Text {
-                    text: root.focused-dock-label;
-                    font-family: Theme.font-regular;
-                    font-weight: 600;
-                    font-size: 11.5px;
-                    color: #ffffff;
-                    vertical-alignment: center;
-                }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            alignment: center;
+            Text {
+                text: root.focused-dock-label;
+                font-family: Theme.font-regular;
+                font-weight: 600;
+                font-size: 11.5px;
+                color: #ffffff;
+                vertical-alignment: center;
             }
         }
     }
 
-    // Layer 3d: Floating Liquid Glass Bottom Dock Capsule
-    if !Store.ambient-mode : HorizontalLayout {
-        x: 0;
+    // Layer 3e: Floating Liquid Glass Bottom Dock Capsule (strictly equal baseline & sizing)
+    if !Store.ambient-mode : LiquidGlassPanel {
+        x: (parent.width - self.width) / 2;
         y: parent.height - root.dock-pill-h - root.dock-pill-bottom;
-        width: 100%;
+        width: min(root.dock-pill-w, parent.width - 24px);
         height: root.dock-pill-h;
-        alignment: center;
+        corner-radius: min(24px, root.dock-pill-h * 0.32);
 
-        LiquidGlassPanel {
-            height: root.dock-pill-h;
-            corner-radius: min(24px, root.dock-pill-h * 0.32);
+        HorizontalLayout {
+            padding-left: root.dock-pad;
+            padding-right: root.dock-pad;
+            padding-top: 9px;
+            padding-bottom: 9px;
+            spacing: root.dock-gap;
+            alignment: center;
+
+            for app[i] in Store.dock-row0 : AppTileCard {
+                item: app;
+                card-width: root.dock-tile-s;
+                card-height: root.dock-tile-s;
+                show-label: false;
+                focused: Store.home-section == 2 && Store.focus-idx == i;
+                clicked => { Store.dispatch("launch_app", app.key, ""); }
+            }
+
+            if Store.dock-row0.length > 0 : Rectangle {
+                width: 1px;
+                height: root.dock-tile-s;
+                Rectangle {
+                    x: 0;
+                    y: parent.height * 0.16;
+                    width: 1px;
+                    height: parent.height * 0.68;
+                    background: #ffffff34;
+                }
+            }
 
             HorizontalLayout {
-                padding-left: 10px;
-                padding-right: 10px;
-                padding-top: 9px;
-                padding-bottom: 9px;
-                spacing: 10px;
-                alignment: center;
-
-                for app[i] in Store.dock-row0 : AppTileCard {
-                    item: app;
-                    card-width: root.dock-tile-s;
-                    card-height: root.dock-tile-s;
-                    show-label: false;
-                    focused: Store.home-section == 2 && Store.focus-idx == i;
-                    clicked => { Store.dispatch("launch_app", app.key, ""); }
-                }
-
-                if Store.dock-row0.length > 0 : Rectangle {
-                    width: 1px;
-                    height: root.dock-tile-s;
-                    Rectangle {
-                        x: 0;
-                        y: parent.height * 0.16;
-                        width: 1px;
-                        height: parent.height * 0.68;
-                        background: #ffffff34;
-                    }
-                }
-
-                if Store.dashboard-enabled && Store.widgets.length > 0 : DockUtilityTile {
+                spacing: 0px;
+                dock-widgets-btn := DockUtilityTile {
+                    visible: root.has-widgets-btn;
+                    width: root.has-widgets-btn ? root.dock-tile-s : 0px;
                     icon-name: "widgets";
                     tile-size: root.dock-tile-s;
                     focused: Store.home-section == 2 && Store.focus-idx == 902;
+                    expanded: root.show-widgets-row;
                     clicked => { Store.dispatch("open_dashboard", "", ""); }
                 }
-
+                if root.has-widgets-btn : Rectangle {
+                    width: root.dock-gap;
+                    height: 1px;
+                }
                 DockUtilityTile {
                     icon-name: "switcher";
                     tile-size: root.dock-tile-s;
                     focused: Store.home-section == 2 && Store.focus-idx == 901;
                     clicked => { Store.dispatch("open_recents", "", ""); }
                 }
-
+                Rectangle {
+                    width: root.dock-gap;
+                    height: 1px;
+                }
                 DockUtilityTile {
                     icon-name: "grid";
                     tile-size: root.dock-tile-s;

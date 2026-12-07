@@ -70,6 +70,7 @@ public final class VoiceAssistant {
     private static TextToSpeech tts;
     private static boolean ttsReady = false;
     private static volatile boolean isListening = false;
+    private static volatile boolean hudShowing = false;
     private static volatile boolean pendingStartAfterPerm = false;
     private static volatile boolean triedInlineOnce = false;
     private static long lastEndMs = 0L;
@@ -164,17 +165,23 @@ public final class VoiceAssistant {
         } catch (Throwable ignored) { }
     }
 
+    public static boolean isListeningActive() {
+        return isListening;
+    }
+
     public static void stopListening() {
         MAIN.post(() -> {
             MAIN.removeCallbacks(TIMEOUT_RUNNABLE);
+            MAIN.removeCallbacks(HIDE_HUD_RUNNABLE);
+            isListening = false;
             stopBluetoothMicSco(MainActivity.activeInstance);
             if (recognizer != null) {
                 try { recognizer.cancel(); } catch (Throwable ignored) { }
                 try { recognizer.destroy(); } catch (Throwable ignored) { }
                 recognizer = null;
             }
-            isListening = false;
             lastEndMs = SystemClock.uptimeMillis();
+            hideHud();
         });
     }
 
@@ -188,9 +195,8 @@ public final class VoiceAssistant {
         long now = SystemClock.uptimeMillis();
         if (now - lastEndMs < 220) return;
 
-        if (isListening) {
+        if (isListening || hudShowing) {
             stopListening();
-            hideHud();
             return;
         }
 
@@ -260,6 +266,7 @@ public final class VoiceAssistant {
                 MAIN.postDelayed(TIMEOUT_RUNNABLE, 12000);
             }
             @Override public void onRmsChanged(float rmsdB) {
+                if (!isListening) return;
                 MainActivity.nativeSetVoiceLevel(Math.max(0f, Math.min(1f, (rmsdB + 2f) / 12f)));
             }
             @Override public void onBufferReceived(byte[] buffer) { }
@@ -305,6 +312,7 @@ public final class VoiceAssistant {
                 }
             }
             @Override public void onPartialResults(Bundle partialResults) {
+                if (!isListening) return;
                 ArrayList<String> matches = partialResults != null
                         ? partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION) : null;
                 if (matches != null && !matches.isEmpty()) {
@@ -875,6 +883,7 @@ public final class VoiceAssistant {
     }
 
     private static void updateHudState(final boolean listening, final String title, final String body) {
+        hudShowing = true;
         // Primary: drive GPU Slint Voice HUD inside MainActivity when foregrounded
         MainActivity.nativeSetVoiceHud(true, listening, title != null ? title : "", body != null ? body : "");
 
@@ -973,6 +982,7 @@ public final class VoiceAssistant {
     }
 
     public static void hideHud() {
+        hudShowing = false;
         MainActivity.nativeSetVoiceHud(false, false, "", "");
         hideOverlayHud();
     }

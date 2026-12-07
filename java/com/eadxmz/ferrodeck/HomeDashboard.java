@@ -266,6 +266,8 @@ public final class HomeDashboard {
         if (I18n.LANG_SV.equals(lang)) return "SE";
         if (I18n.LANG_PL.equals(lang)) return "PL";
         if (I18n.LANG_UK.equals(lang)) return "UA";
+        String detected = Weather.countryCode(c);
+        if (detected != null && detected.length() == 2) return detected.toUpperCase(Locale.US);
         String sys = Locale.getDefault().getCountry();
         if (sys != null && sys.length() == 2) return sys.toUpperCase(Locale.US);
         return "IN";

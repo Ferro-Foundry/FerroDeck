@@ -162,9 +162,10 @@ pub fn rebuild_settings_rows(ui: &MainWindow, st: &RuntimeState) {
         }
         // 10: About
         _ => {
-            rows.push(row("noop", "FerroDeck", "Rust + Slint GPU-Accelerated Android TV Launcher", &format!("v{}", s.version), "info"));
+            let ver = if s.version.is_empty() { "Installed".into() } else { format!("v{}", s.version) };
+            rows.push(row("noop", "FerroDeck", "Rust + Slint GPU-Accelerated Android TV Launcher", &ver, "info"));
             rows.push(row("noop", "Architecture", "Pure OpenGL ES Slint UI - 0% Idle CPU", "arm64 / armv7", "info"));
-            rows.push(row("noop", "Control Center", "Inline iOS-Style Wi-Fi, Bluetooth & Audio", "v2.3.0 Parity", "info"));
+            rows.push(row("noop", "Control Center", "Inline iOS-Style Wi-Fi, Bluetooth & Audio", "Active", "info"));
             rows.push(row("noop", "Voice Assistant", "RecognitionService + RecognizerIntent + TTS", "Ready", "info"));
         }
     }

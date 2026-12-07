@@ -92,17 +92,21 @@ export component GlassPillButton inherits Rectangle {
     in property <bool> focused: false;
     in property <bool> active: false;
     in property <color> accent: Theme.accent-blue;
-    in property <length> radius: 16px;
+    in property <color> bg-normal: #ffffff24;
+    in property <color> bg-focused: #ffffffff;
+    in property <color> fg-normal: #ffffff;
+    in property <color> fg-focused: #101218;
+    in property <length> radius: 17px;
     callback clicked();
 
-    height: sublabel == "" ? 42px : 58px;
+    height: sublabel == "" ? 38px : 54px;
     clip: true;
     border-radius: root.radius;
-    background: root.focused ? #ffffffff
+    background: root.focused ? root.bg-focused
               : root.active ? root.accent.with-alpha(0.32)
-              : #ffffff24;
+              : root.bg-normal;
     border-width: root.focused ? 2px : 1px;
-    border-color: root.focused ? #ffffffff : (root.active ? root.accent : #ffffff38);
+    border-color: root.focused ? #ffffffff : (root.active ? root.accent : #ffffff3a);
 
     animate background { duration: 140ms; easing: ease-out; }
 
@@ -111,41 +115,43 @@ export component GlassPillButton inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 14px;
-        spacing: 8px;
+        padding-left: (root.label == "" && root.sublabel == "") ? 0px : 12px;
+        padding-right: (root.label == "" && root.sublabel == "") ? 0px : 12px;
+        spacing: (root.label == "" && root.sublabel == "") ? 0px : 7px;
         alignment: center;
 
         if root.icon-name != "" : Rectangle {
-            width: 18px;
-            height: 18px;
+            width: 16px;
+            height: root.height;
             VectorIcon {
                 x: 0;
                 y: (parent.height - self.height) / 2;
                 width: 16px;
                 height: 16px;
                 icon: root.icon-name;
-                icon-color: root.focused ? #101218 : #ffffff;
+                icon-color: root.focused ? root.fg-focused : root.fg-normal;
             }
         }
 
         if root.label != "" || root.sublabel != "" : VerticalLayout {
             alignment: center;
-            spacing: 2px;
+            spacing: 1px;
 
             if root.label != "" : Text {
                 text: root.label;
                 font-family: Theme.font-regular;
                 font-weight: 600;
                 font-size: 13px;
-                color: root.focused ? #101218 : #ffffff;
+                color: root.focused ? root.fg-focused : root.fg-normal;
+                vertical-alignment: center;
                 overflow: elide;
             }
             if root.sublabel != "" : Text {
                 text: root.sublabel;
                 font-family: Theme.font-regular;
-                font-size: 11px;
-                color: root.focused ? #101218aa : #ffffffb8;
+                font-size: 10.5px;
+                color: root.focused ? root.fg-focused.with-alpha(0.72) : root.fg-normal.with-alpha(0.74);
+                vertical-alignment: center;
                 overflow: elide;
             }
         }
@@ -157,15 +163,17 @@ export component StatusPillChip inherits Rectangle {
     in property <string> icon-name: "";
     in property <bool> focused: false;
     in property <bool> accent-mic: false;
+    in property <bool> active-tint: false;
     callback clicked();
 
     height: 34px;
+    min-width: root.text == "" ? 34px : 0px;
     clip: true;
     border-radius: 17px;
     background: root.focused ? #ffffffff
-              : (root.accent-mic ? #38bdf842 : #1215208a);
+              : (root.accent-mic ? #38bdf844 : (root.active-tint ? #ffffff36 : #1215208f));
     border-width: root.focused ? 2px : 1px;
-    border-color: root.focused ? #ffffffff : (root.accent-mic ? #38bdf899 : #ffffff3a);
+    border-color: root.focused ? #ffffffff : (root.accent-mic ? #38bdf8aa : #ffffff3d);
 
     animate background { duration: 140ms; easing: ease-out; }
 
@@ -174,14 +182,14 @@ export component StatusPillChip inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 6px;
+        padding-left: root.text == "" ? 9px : 11px;
+        padding-right: root.text == "" ? 9px : 11px;
+        spacing: root.text == "" ? 0px : 6px;
         alignment: center;
 
         if root.icon-name != "" : Rectangle {
             width: 15px;
-            height: parent.height;
+            height: root.height;
             VectorIcon {
                 x: 0;
                 y: (parent.height - self.height) / 2;
@@ -221,19 +229,19 @@ export component AppTileCard inherits Rectangle {
 
     Rectangle {
         x: 0;
-        y: (root.focused && !root.show-label) ? -4px : 0px;
+        y: 0px;
         width: root.card-width;
         height: root.card-height;
         border-radius: root.tile-radius;
         clip: true;
         background: #14182255;
         border-width: root.focused ? 2.5px : 1px;
-        border-color: root.focused ? #ffffffff : #ffffff32;
+        border-color: root.focused ? #ffffffff : #ffffff34;
         drop-shadow-blur: root.focused ? 24px : 8px;
         drop-shadow-color: root.focused ? #ffffff66 : #00000055;
 
-        animate y { duration: 130ms; easing: ease-out; }
         animate border-width { duration: 120ms; easing: ease-out; }
+        animate border-color { duration: 120ms; easing: ease-out; }
 
         Image {
             width: 100%;

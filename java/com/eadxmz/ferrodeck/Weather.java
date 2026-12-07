@@ -33,7 +33,7 @@ import java.util.TimeZone;
 final class Weather {
     static final String PREFS = "weather";
     static final String K_ENABLED = "enabled", K_UNITS = "units", K_PLACE = "place", K_LAT = "lat", K_LON = "lon",
-            K_MANUAL = "manual", K_SOURCE = "source", K_REFRESH = "refresh_min",
+            K_COUNTRY = "country_code", K_MANUAL = "manual", K_SOURCE = "source", K_REFRESH = "refresh_min",
             K_CACHE = "cache2", K_CACHE_AT = "cache_at", K_CACHE_KEY = "cache_key";
     static final String SRC_OPEN_METEO = "openmeteo", SRC_MET = "met", SRC_WTTR = "wttr";
     static final String[] SOURCES = {SRC_OPEN_METEO, SRC_MET, SRC_WTTR};
@@ -83,6 +83,10 @@ final class Weather {
 
     static String place(Context c) {
         return prefs(c).getString(K_PLACE, "");
+    }
+
+    static String countryCode(Context c) {
+        return c == null ? "" : prefs(c).getString(K_COUNTRY, "");
     }
 
     static String source(Context c) {
@@ -256,15 +260,19 @@ final class Weather {
                 SharedPreferences p = prefs(c);
                 double lat, lon;
                 String place;
+                String country = "";
                 if (manual(c)) {
                     lat = p.getFloat(K_LAT, 0);
                     lon = p.getFloat(K_LON, 0);
                     place = p.getString(K_PLACE, "");
+                    country = p.getString(K_COUNTRY, "");
                 } else {
                     double[] ll = new double[2];
-                    place = locate(ll);
+                    String[] ccOut = new String[1];
+                    place = locate(ll, ccOut);
                     lat = ll[0];
                     lon = ll[1];
+                    country = ccOut[0] != null ? ccOut[0] : "";
                 }
                 boolean f = units(c).equals("f");
                 // The chosen source first, then the others.
@@ -285,8 +293,15 @@ final class Weather {
                 if (d != null) {
                     if (!place.isEmpty() || d.place.isEmpty()) d.place = place;
                     d.fetchedAt = System.currentTimeMillis();
-                    p.edit().putString(K_CACHE, d.toJson().toString()).putString(K_PLACE, d.place)
-                            .putLong(K_CACHE_AT, d.fetchedAt).putString(K_CACHE_KEY, key(c)).apply();
+                    SharedPreferences.Editor ed = p.edit()
+                            .putString(K_CACHE, d.toJson().toString())
+                            .putString(K_PLACE, d.place)
+                            .putFloat(K_LAT, (float) lat)
+                            .putFloat(K_LON, (float) lon)
+                            .putLong(K_CACHE_AT, d.fetchedAt)
+                            .putString(K_CACHE_KEY, key(c));
+                    if (!country.isEmpty()) ed.putString(K_COUNTRY, country);
+                    ed.apply();
                 }
             } catch (Exception ignored) {
                 // Keep showing the last forecast.
@@ -536,8 +551,8 @@ final class Weather {
 
     // ---------------------------------------------------------------- location
 
-    /** Approximate location from the internet address; returns the city name. */
-    private static String locate(double[] out) throws Exception {
+    /** Approximate location from the internet address; returns the city name and optional ISO country code. */
+    private static String locate(double[] out, String[] countryOut) throws Exception {
         String[] services = {"https://ipapi.co/json/", "https://ipwho.is/", "https://get.geojs.io/v1/ip/geo.json"};
         Exception last = null;
         for (String url : services) {
@@ -546,6 +561,10 @@ final class Weather {
                 if (!j.has("latitude") || j.optBoolean("error") || !j.optBoolean("success", true)) continue;
                 out[0] = Double.parseDouble(j.getString("latitude"));
                 out[1] = Double.parseDouble(j.getString("longitude"));
+                if (countryOut != null && countryOut.length > 0) {
+                    String cc = j.optString("country_code", j.optString("countryCode", "")).trim();
+                    if (cc.length() == 2) countryOut[0] = cc.toUpperCase(Locale.US);
+                }
                 return j.optString("city", "");
             } catch (Exception e) {
                 last = e;
@@ -555,7 +574,7 @@ final class Weather {
     }
 
     static final class Place {
-        String name, detail;
+        String name, detail, countryCode = "";
         double lat, lon;
     }
 
@@ -570,6 +589,7 @@ final class Weather {
             JSONObject r = a.getJSONObject(i);
             Place pl = new Place();
             pl.name = r.optString("name");
+            pl.countryCode = r.optString("country_code", "").trim().toUpperCase(Locale.US);
             StringBuilder d = new StringBuilder();
             for (String k : new String[]{"admin1", "country"}) {
                 String v = r.optString(k, "");
@@ -585,9 +605,15 @@ final class Weather {
 
     static void setPlace(Context c, Place pl) {
         SharedPreferences.Editor e = prefs(c).edit();
-        if (pl == null) e.putBoolean(K_MANUAL, false);
-        else e.putBoolean(K_MANUAL, true).putString(K_PLACE, pl.name)
-                .putFloat(K_LAT, (float) pl.lat).putFloat(K_LON, (float) pl.lon);
+        if (pl == null) {
+            e.putBoolean(K_MANUAL, false).remove(K_COUNTRY);
+        } else {
+            e.putBoolean(K_MANUAL, true).putString(K_PLACE, pl.name)
+                    .putFloat(K_LAT, (float) pl.lat).putFloat(K_LON, (float) pl.lon);
+            if (pl.countryCode != null && pl.countryCode.length() == 2) {
+                e.putString(K_COUNTRY, pl.countryCode);
+            }
+        }
         e.remove(K_CACHE_AT).apply();
         if (HomeDashboard.isPrayerLocationAuto(c)) {
             HomeDashboard.invalidatePrayerCache(c);

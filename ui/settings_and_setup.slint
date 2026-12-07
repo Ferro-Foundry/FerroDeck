@@ -1,4 +1,3 @@
-import { ScrollView } from "std-widgets.slint";
 import { Theme, Store, SettingRowItem } from "theme.slint";
 import { LiquidGlassPanel, GlassPillButton } from "components.slint";
 
@@ -7,7 +6,17 @@ export component SettingsModal inherits Rectangle {
     height: 100%;
     background: #06070ce6;
 
-    // Blurred scene backdrop behind 2-Pane Settings
+    private property <length> outer-pad: 20px;
+    private property <length> panel-gap: 14px;
+    private property <length> body-w: max(320px, root.width - root.outer-pad * 2);
+    private property <length> side-w: clamp(root.body-w * 0.30, 195px, 244px);
+    private property <length> right-w: max(200px, root.body-w - root.side-w - root.panel-gap);
+    private property <length> side-inner-w: max(140px, root.side-w - 28px);
+    private property <length> right-inner-w: max(160px, root.right-w - 36px);
+    private property <length> cat-total-h: max(40px, Store.settings-cats.length * 38px);
+    private property <length> row-h: 58px;
+    private property <length> rows-total-h: max(60px, Store.settings-rows.length * root.row-h);
+
     Image {
         width: 100%;
         height: 100%;
@@ -17,38 +26,58 @@ export component SettingsModal inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding: 20px;
-        spacing: 16px;
+        x: root.outer-pad;
+        y: 16px;
+        width: root.body-w;
+        height: parent.height - 32px;
+        spacing: root.panel-gap;
 
         // LEFT SIDEBAR (Apple tvOS 2-Pane Settings)
         LiquidGlassPanel {
-            width: min(244px, parent.width * 0.30);
+            width: root.side-w;
+            height: parent.height;
             corner-radius: 22px;
             VerticalLayout {
-                padding: 16px;
-                spacing: 6px;
+                padding: 14px;
+                spacing: 8px;
                 HorizontalLayout {
+                    height: 32px;
+                    width: root.side-inner-w;
+                    spacing: 8px;
                     alignment: space-between;
                     Text {
+                        horizontal-stretch: 1;
                         text: "Home Settings";
                         font-family: Theme.font-display;
                         font-weight: 700;
-                        font-size: 19px;
+                        font-size: 17px;
                         color: #ffffff;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                     GlassPillButton {
-                        width: 58px;
-                        height: 28px;
-                        radius: 14px;
+                        width: 72px;
+                        height: 30px;
+                        radius: 15px;
                         label: "Done";
                         clicked => { Store.dispatch("dismiss_modal", "", ""); }
                     }
                 }
-                ScrollView {
+                side-flick := Flickable {
                     vertical-stretch: 1;
+                    width: root.side-inner-w;
+                    interactive: true;
+                    content-width: root.side-inner-w;
+                    content-height: root.cat-total-h;
+                    content-y: -clamp(Store.settings-cat-idx * 38px - self.height * 0.35, 0px, max(0px, root.cat-total-h - self.height));
+
+                    animate content-y { duration: 140ms; easing: ease-out; }
+
                     VerticalLayout {
+                        width: root.side-inner-w;
                         spacing: 4px;
                         for cat[i] in Store.settings-cats : Rectangle {
+                            width: root.side-inner-w;
                             height: 34px;
                             border-radius: 10px;
                             background: (!Store.settings-in-rows && Store.settings-cat-idx == i) ? #ffffffff
@@ -64,7 +93,7 @@ export component SettingsModal inherits Rectangle {
                                     text: cat;
                                     font-family: Theme.font-regular;
                                     font-weight: 600;
-                                    font-size: 13px;
+                                    font-size: 12.5px;
                                     vertical-alignment: center;
                                     color: (!Store.settings-in-rows && Store.settings-cat-idx == i) ? #101218 : #ffffffdd;
                                     overflow: elide;
@@ -78,45 +107,63 @@ export component SettingsModal inherits Rectangle {
 
         // RIGHT SETTINGS PANE
         LiquidGlassPanel {
-            horizontal-stretch: 1;
+            width: root.right-w;
+            height: parent.height;
             corner-radius: 22px;
             VerticalLayout {
-                padding: 20px;
+                padding: 18px;
                 spacing: 10px;
 
                 HorizontalLayout {
+                    width: root.right-inner-w;
+                    height: 30px;
                     alignment: space-between;
                     Text {
                         text: Store.settings-cats[Store.settings-cat-idx];
                         font-family: Theme.font-display;
                         font-weight: 700;
-                        font-size: 20px;
+                        font-size: 19px;
                         color: #ffffff;
+                        vertical-alignment: center;
+                        overflow: elide;
                     }
                     if Store.settings-status-msg != "" : Text {
                         text: Store.settings-status-msg;
                         font-size: 11.5px;
                         color: Theme.accent-blue;
                         vertical-alignment: center;
+                        overflow: elide;
                     }
                 }
 
-                ScrollView {
+                rows-flick := Flickable {
                     vertical-stretch: 1;
+                    width: root.right-inner-w;
+                    interactive: true;
+                    content-width: root.right-inner-w;
+                    content-height: root.rows-total-h;
+                    content-y: Store.settings-in-rows
+                        ? -clamp(Store.settings-row-idx * root.row-h - self.height * 0.35, 0px, max(0px, root.rows-total-h - self.height))
+                        : 0px;
+
+                    animate content-y { duration: 140ms; easing: ease-out; }
+
                     VerticalLayout {
+                        width: root.right-inner-w;
                         spacing: 6px;
                         for row[i] in Store.settings-rows : Rectangle {
-                            height: row.subtitle == "" ? 44px : 56px;
+                            width: root.right-inner-w;
+                            height: row.subtitle == "" ? 44px : 52px;
                             border-radius: 14px;
                             background: (Store.settings-in-rows && Store.settings-row-idx == i) ? #ffffffff : #ffffff18;
                             border-width: (Store.settings-in-rows && Store.settings-row-idx == i) ? 2px : 1px;
-                            border-color: (Store.settings-in-rows && Store.settings-row-idx == i) ? #ffffffff : #ffffff18;
+                            border-color: (Store.settings-in-rows && Store.settings-row-idx == i) ? #ffffffff : #ffffff22;
                             TouchArea {
                                 clicked => { Store.dispatch("settings_row_click", row.key, "\{i}"); }
                             }
                             HorizontalLayout {
-                                padding-left: 16px;
-                                padding-right: 16px;
+                                padding-left: 14px;
+                                padding-right: 14px;
                                 spacing: 12px;
                                 VerticalLayout {
                                     horizontal-stretch: 1;
@@ -126,13 +173,13 @@ export component SettingsModal inherits Rectangle {
                                         text: row.title;
                                         font-family: Theme.font-regular;
                                         font-weight: 600;
-                                        font-size: 13.5px;
+                                        font-size: 13px;
                                         color: (Store.settings-in-rows && Store.settings-row-idx == i) ? #101218 : #ffffff;
                                         overflow: elide;
                                     }
                                     if row.subtitle != "" : Text {
                                         text: row.subtitle;
-                                        font-size: 11px;
+                                        font-size: 10.5px;
                                         color: (Store.settings-in-rows && Store.settings-row-idx == i) ? #101218aa : #ffffff99;
                                         overflow: elide;
                                     }
@@ -140,8 +187,9 @@ export component SettingsModal inherits Rectangle {
                                 Text {
                                     text: row.value;
                                     font-weight: 600;
-                                    font-size: 12.5px;
+                                    font-size: 12px;
                                     vertical-alignment: center;
+                                    horizontal-alignment: right;
                                     color: (Store.settings-in-rows && Store.settings-row-idx == i) ? #2563eb : Theme.accent-blue;
                                 }
                             }
@@ -158,6 +206,8 @@ export component SetupWizardModal inherits Rectangle {
     height: 100%;
     background: #06080f;
 
+    private property <length> card-w: min(640px, parent.width - 48px);
+
     Image {
         width: 100%;
         height: 100%;
@@ -169,7 +219,7 @@ export component SetupWizardModal inherits Rectangle {
     LiquidGlassPanel {
         x: (parent.width - self.width) / 2;
         y: (parent.height - self.height) / 2;
-        width: min(640px, parent.width - 48px);
+        width: root.card-w;
         height: min(400px, parent.height - 32px);
         corner-radius: 26px;
 
@@ -194,16 +244,16 @@ export component SetupWizardModal inherits Rectangle {
                         : "You're All Set!";
                     font-family: Theme.font-display;
                     font-weight: 700;
-                    font-size: 26px;
+                    font-size: 24px;
                     color: #ffffff;
                 }
                 Text {
-                    text: Store.setup-step == 0 ? "Smooth GPU-accelerated Slint UI with Night Scenes, 11 Live Widgets, Voice Assistant, and iOS-style Inline Control Center."
+                    text: Store.setup-step == 0 ? "Smooth GPU-accelerated Slint UI with Night Scenes, Live Widgets Row, Voice Assistant, and iOS-style Inline Control Center."
                         : Store.setup-step == 1 ? "Choose Night Scenes depth wallpapers or Classic grid mode, and pick Duo, Rounded, or Tall glass clock."
                         : Store.setup-step == 2 ? "Enable FerroDeck Services in Accessibility to remap remote buttons (1x/2x/3x taps), fix Home & Volume keys, and boost RAM."
                         : Store.setup-step == 3 ? "Set FerroDeck as your default launcher or pair Wireless ADB (Android 11+) / CleanYourTv debloater."
                         : "Press Finish to launch into your FerroDeck home screen. You can revisit Settings anytime from Control Center.";
-                    font-size: 13.5px;
+                    font-size: 13px;
                     color: #ffffffcc;
                     wrap: word-wrap;
                 }
@@ -268,7 +318,7 @@ export component SetupWizardModal inherits Rectangle {
             HorizontalLayout {
                 alignment: space-between;
                 GlassPillButton {
-                    width: 118px;
+                    width: 122px;
                     icon-name: Store.setup-step > 0 ? "back" : "";
                     label: Store.setup-step > 0 ? "Back" : "Skip Setup";
                     clicked => {
@@ -280,7 +330,7 @@ export component SetupWizardModal inherits Rectangle {
                     }
                 }
                 GlassPillButton {
-                    width: 152px;
+                    width: 158px;
                     icon-name: Store.setup-step < 4 ? "forward" : "check";
                     label: Store.setup-step < 4 ? "Continue" : "Finish & Launch";
                     active: true;

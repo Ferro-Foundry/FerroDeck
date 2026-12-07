@@ -15,37 +15,51 @@ component CcTile inherits Rectangle {
     clip: true;
     border-radius: 17px;
     background: root.focused ? #ffffffff
-              : root.active ? root.active-color.with-alpha(0.34)
-              : #ffffff22;
+              : root.active ? root.active-color.with-alpha(0.32)
+              : #ffffff1f;
     border-width: root.focused ? 2px : 1px;
-    border-color: root.focused ? #ffffffff : (root.active ? root.active-color : #ffffff30);
+    border-color: root.focused ? #ffffffff : (root.active ? root.active-color.with-alpha(0.85) : #ffffff34);
+    drop-shadow-blur: root.focused ? 16px : 4px;
+    drop-shadow-color: root.focused ? #ffffff44 : #00000033;
 
     animate background { duration: 130ms; easing: ease-out; }
+    animate border-color { duration: 130ms; easing: ease-out; }
+
+    // Top specular glass highlight inside tile
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height * 0.44;
+        background: root.focused
+            ? @linear-gradient(180deg, #ffffff00 0%, #ffffff00 100%)
+            : @linear-gradient(180deg, #ffffff18 0%, #ffffff00 100%);
+    }
 
     TouchArea {
         clicked => { root.clicked(); }
     }
 
     HorizontalLayout {
-        padding-left: 12px;
+        padding-left: 11px;
         padding-right: 10px;
         spacing: 10px;
         alignment: start;
 
         Rectangle {
-            width: 36px;
-            height: 36px;
+            width: 34px;
+            height: 34px;
             y: (parent.height - self.height) / 2;
-            border-radius: 18px;
+            border-radius: 17px;
             background: root.focused ? #00000018
                       : root.active ? root.active-color
-                      : #ffffff28;
+                      : #ffffff26;
 
             VectorIcon {
                 x: (parent.width - self.width) / 2;
                 y: (parent.height - self.height) / 2;
-                width: 18px;
-                height: 18px;
+                width: 17px;
+                height: 17px;
                 icon: root.icon-name;
                 icon-color: root.focused ? #101218 : #ffffff;
             }
@@ -54,7 +68,7 @@ component CcTile inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: 1px;
-            horizontal-stretch: 1;
+            width: max(40px, root.width - 65px);
 
             Text {
                 text: root.title;
@@ -85,9 +99,19 @@ component CcSquircle inherits Rectangle {
     height: root.sq-h;
     clip: true;
     border-radius: 16px;
-    background: root.focused ? #ffffffff : #ffffff22;
+    background: root.focused ? #ffffffff : #ffffff1f;
     border-width: root.focused ? 2px : 1px;
-    border-color: root.focused ? #ffffffff : #ffffff30;
+    border-color: root.focused ? #ffffffff : #ffffff34;
+
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height * 0.45;
+        background: root.focused
+            ? @linear-gradient(180deg, #ffffff00 0%, #ffffff00 100%)
+            : @linear-gradient(180deg, #ffffff18 0%, #ffffff00 100%);
+    }
 
     TouchArea { clicked => { root.clicked(); } }
 
@@ -120,10 +144,15 @@ export component ControlCenterOverlay inherits Rectangle {
     height: 100%;
     background: #04060a96;
 
+    private property <length> drawer-w: min(408px, max(280px, root.width - 36px));
+    private property <length> cc-pad: 16px;
+    private property <length> cc-inner-w: max(200px, root.drawer-w - root.cc-pad * 2);
+    private property <length> cc-col2-w: (root.cc-inner-w - 8px) / 2.0;
+    private property <length> cc-col4-w: (root.cc-inner-w - 24px) / 4.0;
     private property <length> cc-tile-h: clamp(root.height * 0.128, 54px, 64px);
     private property <length> cc-sq-h: clamp(root.height * 0.122, 52px, 60px);
     private property <length> cc-row-gap: 8px;
-    private property <length> cc-grid-total-h: 4 * root.cc-tile-h + root.cc-sq-h + 56px + 5 * root.cc-row-gap + 8px;
+    private property <length> cc-grid-total-h: 4 * root.cc-tile-h + root.cc-sq-h + 54px + 5 * root.cc-row-gap + 8px;
     private property <int> cc-grid-focus-row:
         Store.cc-focus-idx <= 7 ? floor(max(0, Store.cc-focus-idx) / 2.0)
       : Store.cc-focus-idx <= 11 ? 4
@@ -138,14 +167,16 @@ export component ControlCenterOverlay inherits Rectangle {
     private property <length> bt-row-h: 56px;
     private property <length> bt-total-h: max(60px, Store.cc-bt-devices.length * root.bt-row-h);
     private property <int> bt-focus-row: max(0, Store.cc-focus-idx - 2);
+    private property <string> cc-wx-label:
+        (Store.weather-temp == "" ? "--°" : Store.weather-temp)
+        + (Store.weather-city != "" ? "  " + Store.weather-city : "");
 
-    // Subtle full-screen blurred wallpaper veil so Home text never distracts behind Control Center
     Image {
         width: 100%;
         height: 100%;
         source: Store.glass-backdrop;
         image-fit: cover;
-        opacity: 0.42;
+        opacity: 0.46;
     }
 
     Rectangle {
@@ -161,15 +192,15 @@ export component ControlCenterOverlay inherits Rectangle {
     Rectangle {
         x: parent.width - self.width - 18px;
         y: 12px;
-        width: min(404px, parent.width - 32px);
+        width: root.drawer-w;
         height: parent.height - 24px;
         clip: true;
         border-radius: 24px;
-        background: Store.cc-transparent ? #121622cc : #0f131ff2;
+        background: Store.cc-transparent ? #121624ca : #0f1320f4;
         border-width: 1px;
-        border-color: #ffffff3e;
-        drop-shadow-blur: 24px;
-        drop-shadow-color: #00000088;
+        border-color: #ffffff40;
+        drop-shadow-blur: 28px;
+        drop-shadow-color: #00000099;
 
         // Top specular glass highlight rim
         Rectangle {
@@ -177,22 +208,24 @@ export component ControlCenterOverlay inherits Rectangle {
             y: 0;
             width: parent.width;
             height: parent.height * 0.36;
-            background: @linear-gradient(180deg, #ffffff1e 0%, #ffffff00 100%);
+            background: @linear-gradient(180deg, #ffffff22 0%, #ffffff05 55%, #ffffff00 100%);
         }
 
         TouchArea { /* absorb taps inside drawer */ }
 
         VerticalLayout {
-            padding: 16px;
+            padding: root.cc-pad;
             spacing: 10px;
 
-            // Header bar with Back, Assistant & Close vector icons
+            // Header bar with properly sized Back pill, Voice & Close icons
             HorizontalLayout {
                 height: 34px;
+                width: root.cc-inner-w;
                 spacing: 8px;
                 alignment: space-between;
 
                 Text {
+                    horizontal-stretch: 1;
                     text: Store.cc-view == "wifi" ? "Wi-Fi"
                         : Store.cc-view == "bluetooth" ? "Bluetooth"
                         : Store.cc-view == "audio" ? "Audio & Volume"
@@ -202,12 +235,13 @@ export component ControlCenterOverlay inherits Rectangle {
                     font-size: 19px;
                     color: #ffffff;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
 
                 HorizontalLayout {
                     spacing: 6px;
                     if Store.cc-view != "grid" : GlassPillButton {
-                        width: 82px;
+                        width: 92px;
                         height: 34px;
                         radius: 17px;
                         icon-name: "back";
@@ -219,7 +253,7 @@ export component ControlCenterOverlay inherits Rectangle {
                         }
                     }
                     GlassPillButton {
-                        width: 40px;
+                        width: 34px;
                         height: 34px;
                         radius: 17px;
                         icon-name: "mic";
@@ -228,7 +262,7 @@ export component ControlCenterOverlay inherits Rectangle {
                         clicked => { Store.dispatch("open_voice", "", ""); }
                     }
                     GlassPillButton {
-                        width: 38px;
+                        width: 34px;
                         height: 34px;
                         radius: 17px;
                         icon-name: "close";
@@ -239,6 +273,7 @@ export component ControlCenterOverlay inherits Rectangle {
             }
 
             if Store.cc-notice != "" : Rectangle {
+                width: root.cc-inner-w;
                 height: 26px;
                 border-radius: 10px;
                 background: #38bdf833;
@@ -253,24 +288,25 @@ export component ControlCenterOverlay inherits Rectangle {
                 }
             }
 
-            // VIEW 1: SCROLLABLE 2x4 GRID + 4 SQUIRCLES + WEATHER/STYLE BAR
+            // VIEW 1: SYMMETRIC SCROLLABLE 2x4 GRID + 4 SQUIRCLES + WEATHER/STYLE BAR
             if Store.cc-view == "grid" : cc-grid-flick := Flickable {
                 vertical-stretch: 1;
+                width: root.cc-inner-w;
                 interactive: true;
-                content-width: self.width;
+                content-width: root.cc-inner-w;
                 content-height: root.cc-grid-total-h;
                 content-y: -clamp(root.cc-grid-focus-y - self.height * 0.35, 0px, max(0px, root.cc-grid-total-h - self.height));
 
                 animate content-y { duration: 150ms; easing: ease-out; }
 
                 VerticalLayout {
-                    width: cc-grid-flick.width;
+                    width: root.cc-inner-w;
                     spacing: root.cc-row-gap;
 
                     HorizontalLayout {
                         spacing: 8px;
                         CcTile {
-                            horizontal-stretch: 1;
+                            width: root.cc-col2-w;
                             tile-h: root.cc-tile-h;
                             icon-name: Store.has-ethernet ? "ethernet" : "wifi";
                             title: "Wi-Fi";
@@ -284,7 +320,7 @@ export component ControlCenterOverlay inherits Rectangle {
                             }
                         }
                         CcTile {
-                            horizontal-stretch: 1;
+                            width: root.cc-col2-w;
                             tile-h: root.cc-tile-h;
                             icon-name: "bluetooth";
                             title: "Bluetooth";
@@ -302,7 +338,7 @@ export component ControlCenterOverlay inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         CcTile {
-                            horizontal-stretch: 1;
+                            width: root.cc-col2-w;
                             tile-h: root.cc-tile-h;
                             icon-name: "bolt";
                             title: "Memory";
@@ -312,7 +348,7 @@ export component ControlCenterOverlay inherits Rectangle {
                             clicked => { Store.dispatch("cc_clean_ram", "", ""); }
                         }
                         CcTile {
-                            horizontal-stretch: 1;
+                            width: root.cc-col2-w;
                             tile-h: root.cc-tile-h;
                             icon-name: "moon";
                             title: "Do Not Disturb";
@@ -327,7 +363,7 @@ export component ControlCenterOverlay inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         CcTile {
-                            horizontal-stretch: 1;
+                            width: root.cc-col2-w;
                             tile-h: root.cc-tile-h;
                             icon-name: Store.cc-vol-muted ? "vol_mute" : "vol_high";
                             title: "Audio";
@@ -340,7 +376,7 @@ export component ControlCenterOverlay inherits Rectangle {
                             }
                         }
                         CcTile {
-                            horizontal-stretch: 1;
+                            width: root.cc-col2-w;
                             tile-h: root.cc-tile-h;
                             icon-name: "timer";
                             title: "Sleep Timer";
@@ -355,7 +391,7 @@ export component ControlCenterOverlay inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         CcTile {
-                            horizontal-stretch: 1;
+                            width: root.cc-col2-w;
                             tile-h: root.cc-tile-h;
                             icon-name: "ambient";
                             title: "Ambient Mode";
@@ -365,7 +401,7 @@ export component ControlCenterOverlay inherits Rectangle {
                             clicked => { Store.dispatch("cc_ambient", "", ""); }
                         }
                         CcTile {
-                            horizontal-stretch: 1;
+                            width: root.cc-col2-w;
                             tile-h: root.cc-tile-h;
                             icon-name: "power";
                             title: "Power Off";
@@ -379,7 +415,7 @@ export component ControlCenterOverlay inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         CcSquircle {
-                            horizontal-stretch: 1;
+                            width: root.cc-col4-w;
                             sq-h: root.cc-sq-h;
                             icon-name: "tv";
                             label: "Inputs";
@@ -387,7 +423,7 @@ export component ControlCenterOverlay inherits Rectangle {
                             clicked => { Store.dispatch("open_inputs", "", ""); }
                         }
                         CcSquircle {
-                            horizontal-stretch: 1;
+                            width: root.cc-col4-w;
                             sq-h: root.cc-sq-h;
                             icon-name: "gamepad";
                             label: "Buttons";
@@ -395,7 +431,7 @@ export component ControlCenterOverlay inherits Rectangle {
                             clicked => { Store.dispatch("open_settings", "button_mapper", ""); }
                         }
                         CcSquircle {
-                            horizontal-stretch: 1;
+                            width: root.cc-col4-w;
                             sq-h: root.cc-sq-h;
                             icon-name: "gear";
                             label: "Settings";
@@ -403,7 +439,7 @@ export component ControlCenterOverlay inherits Rectangle {
                             clicked => { Store.dispatch("open_settings", "", ""); }
                         }
                         CcSquircle {
-                            horizontal-stretch: 1;
+                            width: root.cc-col4-w;
                             sq-h: root.cc-sq-h;
                             icon-name: "search";
                             label: "Search";
@@ -415,16 +451,16 @@ export component ControlCenterOverlay inherits Rectangle {
                     HorizontalLayout {
                         spacing: 8px;
                         GlassPillButton {
-                            horizontal-stretch: 1;
+                            width: root.cc-inner-w - 118px - 8px;
                             height: 54px;
                             icon-name: "weather";
-                            label: "\{Store.weather-temp}  \{Store.weather-city}";
+                            label: root.cc-wx-label;
                             sublabel: Store.weather-desc;
                             focused: Store.cc-focus-idx == 12;
                             clicked => { Store.dispatch("open_weather", "", ""); }
                         }
                         GlassPillButton {
-                            width: 116px;
+                            width: 118px;
                             height: 54px;
                             icon-name: "layers";
                             label: Store.cc-transparent ? "Clear" : "Frosted";
@@ -439,12 +475,13 @@ export component ControlCenterOverlay inherits Rectangle {
             // VIEW 2: iOS INLINE WI-FI CONNECT PANEL
             if Store.cc-view == "wifi" : VerticalLayout {
                 spacing: 8px;
+                width: root.cc-inner-w;
                 vertical-stretch: 1;
 
                 HorizontalLayout {
                     spacing: 8px;
                     GlassPillButton {
-                        horizontal-stretch: 1;
+                        width: root.cc-inner-w - 98px - 8px;
                         height: 38px;
                         icon-name: "wifi";
                         label: Store.cc-wifi-enabled ? "Wi-Fi: ON" : "Wi-Fi: OFF";
@@ -453,7 +490,7 @@ export component ControlCenterOverlay inherits Rectangle {
                         clicked => { Store.dispatch("cc_wifi_toggle", "", ""); }
                     }
                     GlassPillButton {
-                        width: 102px;
+                        width: 98px;
                         height: 38px;
                         icon-name: "refresh";
                         label: "Scan";
@@ -463,6 +500,7 @@ export component ControlCenterOverlay inherits Rectangle {
                 }
 
                 if Store.cc-wifi-pwd-ssid != "" : Rectangle {
+                    width: root.cc-inner-w;
                     height: 88px;
                     border-radius: 16px;
                     background: #1e293bd8;
@@ -482,7 +520,7 @@ export component ControlCenterOverlay inherits Rectangle {
                         HorizontalLayout {
                             spacing: 8px;
                             GlassPillButton {
-                                horizontal-stretch: 1;
+                                width: root.cc-inner-w - 118px;
                                 height: 34px;
                                 label: Store.cc-wifi-pwd-input == "" ? "Enter Password..." : "Password Ready";
                                 focused: Store.cc-focus-idx == 2;
@@ -491,7 +529,7 @@ export component ControlCenterOverlay inherits Rectangle {
                                 }
                             }
                             GlassPillButton {
-                                width: 92px;
+                                width: 90px;
                                 height: 34px;
                                 label: "Connect";
                                 active: true;
@@ -506,17 +544,19 @@ export component ControlCenterOverlay inherits Rectangle {
 
                 wifi-flick := Flickable {
                     vertical-stretch: 1;
+                    width: root.cc-inner-w;
                     interactive: true;
-                    content-width: self.width;
+                    content-width: root.cc-inner-w;
                     content-height: root.wifi-total-h;
                     content-y: -clamp(root.wifi-focus-row * root.wifi-row-h - self.height * 0.35, 0px, max(0px, root.wifi-total-h - self.height));
 
                     animate content-y { duration: 140ms; easing: ease-out; }
 
                     VerticalLayout {
-                        width: wifi-flick.width;
+                        width: root.cc-inner-w;
                         spacing: 6px;
                         for net[i] in Store.cc-wifi-nets : Rectangle {
+                            width: root.cc-inner-w;
                             height: 48px;
                             border-radius: 14px;
                             background: (Store.cc-focus-idx == i + 3) ? #ffffffff
@@ -541,7 +581,7 @@ export component ControlCenterOverlay inherits Rectangle {
                                 spacing: 10px;
                                 Rectangle {
                                     width: 18px;
-                                    height: parent.height;
+                                    height: 48px;
                                     VectorIcon {
                                         x: 0;
                                         y: (parent.height - self.height) / 2;
@@ -571,7 +611,7 @@ export component ControlCenterOverlay inherits Rectangle {
                                 }
                                 Rectangle {
                                     width: 18px;
-                                    height: parent.height;
+                                    height: 48px;
                                     VectorIcon {
                                         x: 0;
                                         y: (parent.height - self.height) / 2;
@@ -587,6 +627,7 @@ export component ControlCenterOverlay inherits Rectangle {
                 }
 
                 GlassPillButton {
+                    width: root.cc-inner-w;
                     height: 36px;
                     icon-name: "forward";
                     label: "System Wi-Fi Settings";
@@ -598,12 +639,13 @@ export component ControlCenterOverlay inherits Rectangle {
             // VIEW 3: iOS INLINE BLUETOOTH PAIR & CONNECT PANEL
             if Store.cc-view == "bluetooth" : VerticalLayout {
                 spacing: 8px;
+                width: root.cc-inner-w;
                 vertical-stretch: 1;
 
                 HorizontalLayout {
                     spacing: 8px;
                     GlassPillButton {
-                        horizontal-stretch: 1;
+                        width: root.cc-inner-w - 108px - 8px;
                         height: 38px;
                         icon-name: "bluetooth";
                         label: Store.cc-bt-enabled ? "Bluetooth: ON" : "Bluetooth: OFF";
@@ -612,7 +654,7 @@ export component ControlCenterOverlay inherits Rectangle {
                         clicked => { Store.dispatch("cc_bt_toggle", "", ""); }
                     }
                     GlassPillButton {
-                        width: 112px;
+                        width: 108px;
                         height: 38px;
                         icon-name: "refresh";
                         label: Store.cc-bt-discovering ? "Scanning..." : "Scan";
@@ -623,17 +665,19 @@ export component ControlCenterOverlay inherits Rectangle {
 
                 bt-flick := Flickable {
                     vertical-stretch: 1;
+                    width: root.cc-inner-w;
                     interactive: true;
-                    content-width: self.width;
+                    content-width: root.cc-inner-w;
                     content-height: root.bt-total-h;
                     content-y: -clamp(root.bt-focus-row * root.bt-row-h - self.height * 0.35, 0px, max(0px, root.bt-total-h - self.height));
 
                     animate content-y { duration: 140ms; easing: ease-out; }
 
                     VerticalLayout {
-                        width: bt-flick.width;
+                        width: root.cc-inner-w;
                         spacing: 6px;
                         for dev[i] in Store.cc-bt-devices : Rectangle {
+                            width: root.cc-inner-w;
                             height: 50px;
                             border-radius: 14px;
                             background: (Store.cc-focus-idx == i + 2) ? #ffffffff
@@ -650,7 +694,7 @@ export component ControlCenterOverlay inherits Rectangle {
                                 spacing: 10px;
                                 Rectangle {
                                     width: 20px;
-                                    height: parent.height;
+                                    height: 50px;
                                     VectorIcon {
                                         x: 0;
                                         y: (parent.height - self.height) / 2;
@@ -691,6 +735,7 @@ export component ControlCenterOverlay inherits Rectangle {
                 }
 
                 GlassPillButton {
+                    width: root.cc-inner-w;
                     height: 36px;
                     icon-name: "forward";
                     label: "System Bluetooth Settings";
@@ -702,9 +747,11 @@ export component ControlCenterOverlay inherits Rectangle {
             // VIEW 4: iOS INLINE AUDIO VOLUME & OUTPUT PANEL
             if Store.cc-view == "audio" : VerticalLayout {
                 spacing: 12px;
+                width: root.cc-inner-w;
                 vertical-stretch: 1;
 
                 LiquidGlassPanel {
+                    width: root.cc-inner-w;
                     height: 78px;
                     corner-radius: 18px;
                     VerticalLayout {
@@ -738,14 +785,14 @@ export component ControlCenterOverlay inherits Rectangle {
                 HorizontalLayout {
                     spacing: 8px;
                     GlassPillButton {
-                        horizontal-stretch: 1;
+                        width: (root.cc-inner-w - 16px) / 3.0;
                         icon-name: "vol_low";
                         label: "Vol -";
                         focused: Store.cc-focus-idx == 0;
                         clicked => { Store.dispatch("cc_vol_set", "\{Store.cc-vol-val - 1}", ""); }
                     }
                     GlassPillButton {
-                        horizontal-stretch: 1;
+                        width: (root.cc-inner-w - 16px) / 3.0;
                         icon-name: "vol_mute";
                         label: Store.cc-vol-muted ? "Unmute" : "Mute";
                         active: Store.cc-vol-muted;
@@ -754,7 +801,7 @@ export component ControlCenterOverlay inherits Rectangle {
                         clicked => { Store.dispatch("cc_vol_mute", "", ""); }
                     }
                     GlassPillButton {
-                        horizontal-stretch: 1;
+                        width: (root.cc-inner-w - 16px) / 3.0;
                         icon-name: "vol_high";
                         label: "Vol +";
                         focused: Store.cc-focus-idx == 2;
@@ -763,6 +810,7 @@ export component ControlCenterOverlay inherits Rectangle {
                 }
 
                 GlassPillButton {
+                    width: root.cc-inner-w;
                     height: 36px;
                     icon-name: "forward";
                     label: "System Sound Settings";

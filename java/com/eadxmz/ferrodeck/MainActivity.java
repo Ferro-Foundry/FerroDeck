@@ -36,7 +36,10 @@ import android.provider.Settings;
 import android.text.InputType;
 import android.util.Log;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.Window;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.Toast;
@@ -110,6 +113,14 @@ public class MainActivity extends NativeActivity {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (resumed) WORKER.execute(MainActivity.this::pushStateJson);
+        }
+    };
+    private final Runnable clockTickRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!resumed) return;
+            WORKER.execute(MainActivity.this::pushStateJson);
+            scheduleNextMinuteTick();
         }
     };
     private boolean timeTickRegistered = false;
@@ -186,11 +197,57 @@ public class MainActivity extends NativeActivity {
         super.onCreate(savedInstanceState);
         activeInstance = this;
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        applyEdgeToEdgeFullscreen();
         Clicks.init(this);
         VoiceAssistant.initTts(this);
         ControlCenterBridge.initBtProfiles(this);
         MediaWatchService.ensureSessionTracking(this);
         handleIntentExtras(getIntent());
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) applyEdgeToEdgeFullscreen();
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyEdgeToEdgeFullscreen() {
+        try {
+            Window win = getWindow();
+            if (win == null) return;
+            if (Build.VERSION.SDK_INT >= 28) {
+                WindowManager.LayoutParams lp = win.getAttributes();
+                lp.layoutInDisplayCutoutMode =
+                        WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+                win.setAttributes(lp);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                win.setDecorFitsSystemWindows(false);
+                WindowInsetsController wic = win.getInsetsController();
+                if (wic != null) {
+                    wic.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                    wic.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                }
+            }
+            View decor = win.getDecorView();
+            if (decor != null) {
+                decor.setSystemUiVisibility(
+                        View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                        | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                        | View.SYSTEM_UI_FLAG_FULLSCREEN
+                        | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+            }
+        } catch (Throwable ignored) { }
+    }
+
+    private void scheduleNextMinuteTick() {
+        MAIN.removeCallbacks(clockTickRunnable);
+        long now = System.currentTimeMillis();
+        long delay = 60_000L - (now % 60_000L) + 80L;
+        MAIN.postDelayed(clockTickRunnable, delay);
     }
 
     @Override
@@ -231,14 +288,20 @@ public class MainActivity extends NativeActivity {
         super.onResume();
         activeInstance = this;
         resumed = true;
+        applyEdgeToEdgeFullscreen();
         ControlPanelOverlay.dismissScreenOff();
         syncCaffeineWindowFlag();
         if (!timeTickRegistered) {
             try {
-                registerReceiver(timeTickReceiver, new IntentFilter(Intent.ACTION_TIME_TICK));
+                IntentFilter tf = new IntentFilter();
+                tf.addAction(Intent.ACTION_TIME_TICK);
+                tf.addAction(Intent.ACTION_TIME_CHANGED);
+                tf.addAction(Intent.ACTION_TIMEZONE_CHANGED);
+                registerReceiver(timeTickReceiver, tf);
                 timeTickRegistered = true;
             } catch (Throwable ignored) { }
         }
+        scheduleNextMinuteTick();
         LocalAdb.ensureKeepAliveWatchdog(this);
         AirPlayGuard.check(this, false);
         if (nativeLoaded) {
@@ -252,6 +315,7 @@ public class MainActivity extends NativeActivity {
     @Override
     protected void onPause() {
         resumed = false;
+        MAIN.removeCallbacks(clockTickRunnable);
         if (timeTickRegistered) {
             try { unregisterReceiver(timeTickReceiver); } catch (Throwable ignored) { }
             timeTickRegistered = false;
@@ -424,7 +488,7 @@ public class MainActivity extends NativeActivity {
     }
 
     public static void nativeSetVoiceLevel(float level) {
-        if (nativeLoaded) {
+        if (nativeLoaded && VoiceAssistant.isListeningActive()) {
             nativeOnVoiceHud(true, true, level, "Listening...", "");
         }
     }
@@ -516,7 +580,16 @@ public class MainActivity extends NativeActivity {
     private void handleCommandInternal(String cmd, String arg1, String arg2) {
         switch (cmd) {
             case "init_sync":
-                pushFullSyncAsync(false);
+                pushStateJson();
+                pushWeatherJson();
+                if (CACHED_APPS_LIST.isEmpty()) {
+                    pushFullSyncAsync(false);
+                } else {
+                    pushControlCenterJson();
+                    pushProfilesJson();
+                    pushInputsJson();
+                    if (nativeLoaded) nativeOnDashboardUpdated(HomeDashboard.buildDashboardJson(this));
+                }
                 break;
             case "refresh_home":
                 pushFullSyncAsync(true);
@@ -1123,18 +1196,34 @@ public class MainActivity extends NativeActivity {
     private void pushFullSyncAsync(final boolean forceRefresh) {
         WORKER.execute(() -> {
             pushStateJson();
+            pushWeatherJson();
             refreshAppsAndPush();
             loadAndPushCurrentScenePixels();
             pushControlCenterJson();
             pushInputsJson();
             pushProfilesJson();
-            Weather.refresh(this, forceRefresh, this::pushWeatherJson);
-            HomeDashboard.refreshAll(this, forceRefresh);
             if (nativeLoaded) nativeOnDashboardUpdated(HomeDashboard.buildDashboardJson(this));
-            try {
-                CACHED_CW = Suggestions.cached(this, true);
-                if (CACHED_CW.isEmpty()) CACHED_CW = Suggestions.fetch(this);
-            } catch (Throwable ignored) { }
+
+            final String prevCountry = Weather.countryCode(this);
+            Weather.refresh(this, forceRefresh, () -> {
+                pushWeatherJson();
+                pushStateJson();
+                String newCountry = Weather.countryCode(this);
+                if (forceRefresh || (!newCountry.isEmpty() && !newCountry.equalsIgnoreCase(prevCountry))) {
+                    HomeDashboard.refreshAll(this, forceRefresh);
+                }
+                if (nativeLoaded) nativeOnDashboardUpdated(HomeDashboard.buildDashboardJson(this));
+            });
+
+            HomeDashboard.refreshAll(this, forceRefresh);
+
+            ICON_EXEC.execute(() -> {
+                try {
+                    CACHED_CW = forceRefresh ? Suggestions.fetch(this) : Suggestions.cached(this, true);
+                    if (CACHED_CW.isEmpty()) CACHED_CW = Suggestions.fetch(this);
+                } catch (Throwable ignored) { }
+                pushStateJson();
+            });
             pushStateJson();
         });
     }
@@ -1185,7 +1274,7 @@ public class MainActivity extends NativeActivity {
             root.put("ask_on_wake", Profiles.askOnWake(this));
 
             Weather.Data w = Weather.cached(this);
-            root.put("weather_temp", w != null ? Weather.formatTemp(this, w.temp) : "");
+            root.put("weather_temp", w != null ? Weather.formatTemp(this, w.temp) : "--°");
             root.put("weather_city", w != null && w.place != null ? w.place : "");
             root.put("weather_desc", w != null ? Weather.describe(this, w.code, w.day) : "");
 
@@ -1803,7 +1892,7 @@ public class MainActivity extends NativeActivity {
             o.put("unit", Weather.isFahrenheit(this) ? "°F" : "°C");
             if (w == null) {
                 o.put("place", "Weather");
-                o.put("temp", "--");
+                o.put("temp", "--°");
                 o.put("desc", "");
                 o.put("high_low", "");
                 o.put("hours", new JSONArray());
