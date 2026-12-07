@@ -49,13 +49,33 @@ echo "Build env: ANDROID_HOME=$ANDROID_HOME ANDROID_JAR=$ANDROID_JAR ANDROID_PLA
 
 rm -rf build && mkdir -p build/apk/lib build/gen build/classes build/dex
 
-# Build native Rust + Slint UI for 64-bit & 32-bit ARM Android TV devices
-cargo ndk --platform 24 -t arm64-v8a -t armeabi-v7a -o build/apk/lib build --release
+# Build native Rust + Slint UI for 64-bit & 32-bit ARM Android TV devices (Slint 1.19 + Skia requires API 26+)
+cargo ndk --platform 26 -t arm64-v8a -t armeabi-v7a -o build/apk/lib build --release
+
+# Bundle libc++_shared.so alongside libferrodeck.so when dynamically linked
+LLVM_BIN=$(find "$NDK/toolchains/llvm/prebuilt" -maxdepth 2 -type d -name bin 2>/dev/null | head -n1 || true)
+READELF="${LLVM_BIN:+$LLVM_BIN/llvm-readelf}"
+SYSROOT_LIB=$(find "$NDK/toolchains/llvm/prebuilt" -path '*/sysroot/usr/lib' -type d 2>/dev/null | head -n1 || true)
+if [ -n "$READELF" ] && [ -x "$READELF" ] && [ -n "$SYSROOT_LIB" ]; then
+    for abi in arm64-v8a armeabi-v7a; do
+        so="build/apk/lib/$abi/libferrodeck.so"
+        [ -f "$so" ] || continue
+        if "$READELF" -d "$so" | grep -q 'libc++_shared.so'; then
+            case "$abi" in
+                arm64-v8a)   triple=aarch64-linux-android ;;
+                armeabi-v7a) triple=arm-linux-androideabi ;;
+            esac
+            if [ ! -f "build/apk/lib/$abi/libc++_shared.so" ] && [ -f "$SYSROOT_LIB/$triple/libc++_shared.so" ]; then
+                cp "$SYSROOT_LIB/$triple/libc++_shared.so" "build/apk/lib/$abi/libc++_shared.so"
+            fi
+        fi
+    done
+fi
 
 # Compile & link Android resources + assets (no Gradle)
 "$BT/aapt2" compile --dir res -o build/res.zip
 "$BT/aapt2" link -o build/linked.apk -I "$JAR" --manifest AndroidManifest.xml \
-    -A assets --java build/gen --min-sdk-version 24 --target-sdk-version 34 \
+    -A assets --java build/gen --min-sdk-version 26 --target-sdk-version 34 \
     --version-code "${VERSION_CODE:-23}" --version-name "${VERSION_NAME:-2.3.0}" build/res.zip
 
 find res -type f -name 'provider_*' | while read -r f; do
@@ -70,7 +90,7 @@ done > build/aapt2_keep.cfg
 # Compile Java host classes & R.java -> classes.dex
 javac -encoding UTF-8 --release 11 -classpath "$JAR" \
     -d build/classes $(find java build/gen -name '*.java')
-"$BT/d8" --release --min-api 24 --lib "$JAR" --output build/dex $(find build/classes -name '*.class')
+"$BT/d8" --release --min-api 26 --lib "$JAR" --output build/dex $(find build/classes -name '*.class')
 
 cp build/dex/classes.dex build/apk/classes.dex
 (cd build/apk && zip -q -r ../unsigned.apk classes.dex lib)
