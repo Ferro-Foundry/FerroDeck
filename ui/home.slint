@@ -557,7 +557,8 @@ export component HomeScreen inherits Rectangle {
     }
 
     // Layer 3e: Floating Liquid Glass Bottom Dock Capsule (strictly equal baseline & sizing)
-    if !Store.ambient-mode : LiquidGlassPanel {
+    LiquidGlassPanel {
+        visible: !Store.ambient-mode;
         x: (parent.width - self.width) / 2;
         y: parent.height - root.dock-pill-h - root.dock-pill-bottom;
         width: min(root.dock-pill-w, parent.width - 24px);
