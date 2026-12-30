@@ -1,0 +1,663 @@
+import { Theme, Store, WifiNetItem, BtDeviceItem, SearchTitleItem, ProfileItem, DetailRow } from "theme.slint";
+import { ObsidianGlassCard, RoundedPill, CircularIconBtn, DottedSlider, DotMatrixWaveform, ObsidianIcon } from "components.slint";
+
+// CONTROL CENTER DRAWER — slides from right edge using EMPHASIZED_DECEL LUT
+export component ControlCenterDrawer inherits Rectangle {
+    width: 100%;
+    height: 100%;
+
+    // P1: Full-screen blocking TouchArea + FocusScope consuming all background clicks & stray keys
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: #04060A;
+        opacity: Store.anim-drawer-dim;
+    }
+    TouchArea {
+        width: 100%;
+        height: 100%;
+        clicked => { Store.dispatch("dismiss_modal", "", ""); }
+    }
+    FocusScope {
+        init => { self.focus(); }
+    }
+
+    ObsidianGlassCard {
+        x: parent.width - self.width - 18px + (Store.anim-drawer-x * 1px);
+        y: 16px;
+        width: min(392px, parent.width - 36px);
+        height: parent.height - 32px;
+        corner-radius: 24px;
+        opacity: max(0.05, Store.anim-drawer-fade);
+
+        TouchArea { /* absorb taps inside drawer */ }
+
+        VerticalLayout {
+            padding: 20px;
+            spacing: 14px;
+            alignment: space-between;
+
+            VerticalLayout {
+                spacing: 14px;
+
+                // Header: dot-matrix CONTROL CENTER + live % · HH:MM
+                HorizontalLayout {
+                    alignment: space-between;
+                    Text {
+                        text: "CONTROL CENTER";
+                        font-family: Theme.font-dot;
+                        font-size: 16px;
+                        letter-spacing: 1px;
+                        color: #FFFFFF;
+                        vertical-alignment: center;
+                    }
+                    Text {
+                        text: "\{Store.ram-pct}% · \{Store.time-text}";
+                        font-family: Theme.font-dot;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                        vertical-alignment: center;
+                    }
+                }
+
+                // 4 Circular Nothing OS Toggles: Wi-Fi, Bluetooth, Caffeine Mode, Clean RAM
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: space-between;
+                    CircularIconBtn {
+                        diameter: 58px;
+                        icon-name: Store.has-ethernet ? "ethernet" : "wifi";
+                        active-red: Store.wifi-connected || Store.has-ethernet;
+                        focused: Store.cc-focus-idx == 0;
+                        clicked => { Store.dispatch("cc_toggle_wifi_panel", "", ""); }
+                    }
+                    CircularIconBtn {
+                        diameter: 58px;
+                        icon-name: "bluetooth";
+                        active-red: Store.bt-enabled;
+                        focused: Store.cc-focus-idx == 1;
+                        clicked => { Store.dispatch("cc_toggle_bt_panel", "", ""); }
+                    }
+                    CircularIconBtn {
+                        diameter: 58px;
+                        icon-name: "caffeine";
+                        active-red: Store.caffeine-on;
+                        focused: Store.cc-focus-idx == 2;
+                        clicked => { Store.dispatch("cc_toggle_caffeine", "", ""); }
+                    }
+                    CircularIconBtn {
+                        diameter: 58px;
+                        icon-name: "ram";
+                        focused: Store.cc-focus-idx == 3;
+                        clicked => { Store.dispatch("cc_clean_ram", "", ""); }
+                    }
+                }
+
+                // Inline WI-FI & AUDIO card
+                Rectangle {
+                    border-radius: 16px;
+                    background: Theme.glass-card;
+                    border-width: 1px;
+                    border-color: Theme.glass-border;
+
+                    VerticalLayout {
+                        padding: 14px;
+                        spacing: 10px;
+
+                        Text {
+                            text: "WI-FI & AUDIO";
+                            font-family: Theme.font-dot;
+                            font-size: 10px;
+                            color: Theme.text-muted;
+                        }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            alignment: space-between;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                ObsidianIcon { width: 16px; height: 16px; name: "wifi"; }
+                                Text {
+                                    text: Store.wifi-status;
+                                    font-family: Theme.font-sans;
+                                    font-size: 13px;
+                                    color: #FFFFFF;
+                                }
+                            }
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                y: 5px;
+                                border-radius: 3.5px;
+                                background: Store.wifi-connected ? Theme.status-green : Theme.text-muted;
+                            }
+                        }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            ObsidianIcon { width: 16px; height: 16px; name: "bluetooth"; }
+                            Text {
+                                text: "\{Store.audio-output} · \{Store.bt-status}";
+                                font-family: Theme.font-sans;
+                                font-size: 12px;
+                                color: Theme.text-secondary;
+                                overflow: elide;
+                            }
+                        }
+
+                        if Store.cc-show-wifi : VerticalLayout {
+                            spacing: 4px;
+                            if Store.cc-notice != "" : Text {
+                                text: Store.cc-notice;
+                                font-size: 10.5px;
+                                color: Theme.text-secondary;
+                                wrap: word-wrap;
+                            }
+                            for net in Store.wifi-nets : Text {
+                                text: "\{net.ssid} · \{net.security}";
+                                font-size: 11px;
+                                color: net.connected ? Theme.status-green : Theme.text-primary;
+                            }
+                        }
+
+                        RoundedPill {
+                            compact: true;
+                            icon-name: "sun";
+                            label: Store.glass-blur-on ? "Transparency: On" : "Transparency: Off";
+                            active: Store.glass-blur-on;
+                            focused: Store.cc-focus-idx == 4;
+                            clicked => { Store.dispatch("cc_toggle_transparency", "", ""); }
+                        }
+                    }
+                }
+
+                // Dotted Media Volume Slider
+                DottedSlider {
+                    width: 100%;
+                    label: Store.vol-muted ? "Muted" : "Volume";
+                    value: Store.vol-val;
+                    max-value: Store.vol-max;
+                    step-changed(v) => { Store.dispatch("cc_vol_set", "\{v}", ""); }
+                }
+
+                // Waveform + Compact Weather tile row
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: space-between;
+                    DotMatrixWaveform {
+                        diameter: 96px;
+                        active: Store.voice-listening;
+                        phase: Store.voice-phase;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 96px;
+                        border-radius: 18px;
+                        background: Theme.glass-card;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        VerticalLayout {
+                            padding: 14px;
+                            alignment: center;
+                            spacing: 4px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                ObsidianIcon { width: 20px; height: 20px; name: "weather"; }
+                                Text {
+                                    text: Store.weather-temp;
+                                    font-family: Theme.font-dot;
+                                    font-size: 20px;
+                                    color: #FFFFFF;
+                                }
+                            }
+                            Text {
+                                text: Store.weather-desc != "" ? Store.weather-desc : Store.weather-city;
+                                font-family: Theme.font-sans;
+                                font-size: 11.5px;
+                                color: Theme.text-secondary;
+                                overflow: elide;
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom pills: Inputs & Sleep / Reboot
+            HorizontalLayout {
+                spacing: 10px;
+                RoundedPill {
+                    horizontal-stretch: 1;
+                    icon-name: "inputs";
+                    label: "Inputs";
+                    focused: Store.cc-focus-idx == 5;
+                    clicked => { Store.dispatch("switch_tab", "2", ""); }
+                }
+                RoundedPill {
+                    horizontal-stretch: 1;
+                    icon-name: "power";
+                    label: "Sleep / Reboot";
+                    focused: Store.cc-focus-idx == 6;
+                    clicked => { Store.dispatch("cc_power_off", "", ""); }
+                }
+            }
+        }
+    }
+}
+
+// UNIVERSAL SEARCH & VOICE OVERLAY
+export component SearchOverlay inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #08090BE6;
+
+    TouchArea { width: 100%; height: 100%; }
+    FocusScope { init => { self.focus(); } }
+
+    VerticalLayout {
+        padding-left: 40px;
+        padding-right: 40px;
+        padding-top: 84px;
+        padding-bottom: 48px;
+        spacing: 24px;
+
+        // Centered smoked-glass search pill + circular red mic trigger + animated waveform
+        HorizontalLayout {
+            alignment: center;
+            spacing: 14px;
+            ObsidianGlassCard {
+                width: min(560px, root.width - 260px);
+                height: 54px;
+                corner-radius: 27px;
+
+                HorizontalLayout {
+                    padding-left: 20px;
+                    padding-right: 8px;
+                    spacing: 12px;
+                    alignment: space-between;
+                    HorizontalLayout {
+                        spacing: 12px;
+                        horizontal-stretch: 1;
+                        ObsidianIcon { y: 17px; width: 18px; height: 18px; name: "search"; }
+                        search-in := TextInput {
+                            vertical-alignment: center;
+                            font-family: Theme.font-sans;
+                            font-size: 16px;
+                            color: #FFFFFF;
+                            text: Store.search-query;
+                            accepted => { Store.dispatch("search_submit", self.text, ""); }
+                        }
+                    }
+                    CircularIconBtn {
+                        y: 6px;
+                        diameter: 40px;
+                        icon-name: "mic";
+                        active-red: true;
+                        clicked => { Store.dispatch("open_voice", "", ""); }
+                    }
+                }
+            }
+            DotMatrixWaveform {
+                diameter: 54px;
+                active: Store.voice-listening;
+                phase: Store.voice-phase;
+            }
+        }
+
+        // Main two-column results: MOVIES & SERIES cards left, QUICK ANSWER card right
+        HorizontalLayout {
+            vertical-stretch: 1;
+            spacing: 24px;
+
+            VerticalLayout {
+                horizontal-stretch: 2;
+                spacing: 14px;
+                Text {
+                    text: "MOVIES & SERIES";
+                    font-family: Theme.font-dot;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                }
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+                    for t[i] in Store.search-titles : ObsidianGlassCard {
+                        width: 176px;
+                        height: 124px;
+                        focused: Store.modal-focus-idx == i;
+                        VerticalLayout {
+                            padding: 12px;
+                            alignment: space-between;
+                            Text {
+                                text: t.title;
+                                font-family: Theme.font-display;
+                                font-weight: 700;
+                                font-size: 13.5px;
+                                color: #FFFFFF;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                if t.badge != "" : Rectangle {
+                                    height: 18px;
+                                    border-radius: 4px;
+                                    background: #2C303A;
+                                    HorizontalLayout {
+                                        padding-left: 6px;
+                                        padding-right: 6px;
+                                        Text {
+                                            text: t.badge;
+                                            font-family: Theme.font-dot;
+                                            font-size: 8.5px;
+                                            color: #FFFFFF;
+                                            vertical-alignment: center;
+                                        }
+                                    }
+                                }
+                                Text {
+                                    text: t.year;
+                                    font-size: 10px;
+                                    color: Theme.text-muted;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Right QUICK ANSWER card
+            ObsidianGlassCard {
+                horizontal-stretch: 1;
+                corner-radius: 20px;
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    Text {
+                        text: "QUICK ANSWER";
+                        font-family: Theme.font-dot;
+                        font-size: 11px;
+                        color: Theme.text-muted;
+                    }
+                    Text {
+                        text: Store.search-quick-title != "" ? Store.search-quick-title : "Ask or Search Anything";
+                        font-family: Theme.font-display;
+                        font-weight: 700;
+                        font-size: 17px;
+                        color: #FFFFFF;
+                    }
+                    Text {
+                        text: Store.search-quick-meta;
+                        font-family: Theme.font-dot;
+                        font-size: 10px;
+                        color: Theme.text-secondary;
+                    }
+                    Text {
+                        text: Store.search-quick-body != "" ? Store.search-quick-body : "Search movies, shows, apps, weather, or quick facts via voice or keyboard.";
+                        font-family: Theme.font-sans;
+                        font-size: 12.5px;
+                        color: Theme.text-secondary;
+                        wrap: word-wrap;
+                    }
+                    if Store.search-quick-action != "" : RoundedPill {
+                        icon-name: "play";
+                        label: Store.search-quick-action;
+                        active: true;
+                        clicked => { Store.dispatch("dismiss_modal", "", ""); }
+                    }
+                    RoundedPill {
+                        icon-name: "close";
+                        label: "Close Search";
+                        clicked => { Store.dispatch("dismiss_modal", "", ""); }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// PROFILES ("WHO'S WATCHING?") OVERLAY
+export component ProfilesOverlay inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #08090BF0;
+
+    TouchArea { width: 100%; height: 100%; }
+    FocusScope { init => { self.focus(); } }
+
+    VerticalLayout {
+        alignment: center;
+        spacing: 28px;
+
+        VerticalLayout {
+            spacing: 6px;
+            Text {
+                text: "WHO'S WATCHING?";
+                font-family: Theme.font-dot;
+                font-size: 32px;
+                color: #FFFFFF;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: "SELECT A PROFILE TO CONTINUE";
+                font-family: Theme.font-sans;
+                font-size: 11px;
+                letter-spacing: 1.5px;
+                color: Theme.text-muted;
+                horizontal-alignment: center;
+            }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 32px;
+
+            for pr[i] in Store.profiles : VerticalLayout {
+                spacing: 12px;
+                alignment: center;
+                Rectangle {
+                    width: 132px;
+                    height: 132px;
+                    border-radius: 66px;
+                    background: #14161A;
+                    border-width: (Store.modal-focus-idx == i || pr.active) ? 2.5px : 1.5px;
+                    border-color: (Store.modal-focus-idx == i || pr.active) ? #FFFFFF : Theme.glass-border-strong;
+
+                    TouchArea {
+                        clicked => { Store.dispatch("profile_switch", pr.id, ""); }
+                    }
+                    ObsidianIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 48px;
+                        height: 48px;
+                        name: pr.locked ? "lock" : "person";
+                        icon-color: #FFFFFF;
+                    }
+                    if pr.active : Rectangle {
+                        x: parent.width - 18px;
+                        y: 12px;
+                        width: 12px;
+                        height: 12px;
+                        border-radius: 6px;
+                        background: Theme.nothing-red;
+                    }
+                }
+                Text {
+                    text: pr.name;
+                    font-family: Theme.font-dot;
+                    font-size: 14px;
+                    color: #FFFFFF;
+                    horizontal-alignment: center;
+                }
+            }
+
+            // Dashed + ADD PROFILE medallion
+            VerticalLayout {
+                spacing: 12px;
+                alignment: center;
+                Rectangle {
+                    width: 132px;
+                    height: 132px;
+                    border-radius: 66px;
+                    background: #0D0F13;
+                    border-width: 1.5px;
+                    border-color: Theme.glass-border-strong;
+                    TouchArea { clicked => { Store.dispatch("profile_add", "", ""); } }
+                    ObsidianIcon {
+                        x: (parent.width - self.width) / 2;
+                        y: (parent.height - self.height) / 2;
+                        width: 36px;
+                        height: 36px;
+                        name: "plus";
+                        icon-color: Theme.text-muted;
+                    }
+                }
+                Text {
+                    text: "ADD PROFILE";
+                    font-family: Theme.font-dot;
+                    font-size: 13px;
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+
+        HorizontalLayout {
+            alignment: center;
+            spacing: 14px;
+            RoundedPill {
+                icon-name: "play";
+                label: "Switch Profile";
+                active: true;
+                clicked => { Store.dispatch("dismiss_modal", "", ""); }
+            }
+            RoundedPill {
+                icon-name: "lock";
+                label: "Manage & PIN Lock";
+                clicked => {
+                    Store.dispatch("dismiss_modal", "", "");
+                    Store.dispatch("switch_tab", "4", "");
+                }
+            }
+        }
+    }
+}
+
+// APP CONTEXT MENU (Pin, Hide, Rename, Clear Cache, Force Stop, Info)
+export component AppContextMenu inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #04060AC0;
+
+    TouchArea { width: 100%; height: 100%; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+    FocusScope { init => { self.focus(); } }
+
+    ObsidianGlassCard {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 360px;
+        height: 380px;
+        corner-radius: 22px;
+
+        TouchArea { }
+        VerticalLayout {
+            padding: 20px;
+            spacing: 8px;
+            Text {
+                text: Store.menu-app-label;
+                font-family: Theme.font-dot;
+                font-size: 18px;
+                color: #FFFFFF;
+            }
+            for act[i] in [
+                { id: "launch", lbl: "Launch App" },
+                { id: "pin", lbl: Store.menu-app-pinned ? "Unpin from Home" : "Pin to Home" },
+                { id: "hide", lbl: Store.menu-app-hidden ? "Unhide App" : "Hide App" },
+                { id: "rename", lbl: "Rename App" },
+                { id: "clear_cache", lbl: "Clear Cache" },
+                { id: "force_stop", lbl: "Force Stop" },
+                { id: "info", lbl: "App Info" }
+            ] : RoundedPill {
+                compact: true;
+                label: act.lbl;
+                focused: Store.modal-focus-idx == i;
+                clicked => { Store.dispatch("app_menu_action", act.id, ""); }
+            }
+        }
+    }
+}
+
+// DETAIL / WEATHER / RECENTS GENERIC MODAL
+export component DetailModal inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: #04060AC8;
+
+    TouchArea { width: 100%; height: 100%; clicked => { Store.dispatch("dismiss_modal", "", ""); } }
+    FocusScope { init => { self.focus(); } }
+
+    ObsidianGlassCard {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(560px, parent.width - 64px);
+        height: min(440px, parent.height - 64px);
+        corner-radius: 22px;
+        TouchArea { }
+
+        VerticalLayout {
+            padding: 22px;
+            spacing: 12px;
+            HorizontalLayout {
+                alignment: space-between;
+                Text {
+                    text: Store.active-modal == "weather" ? Store.weather-city : Store.detail-title;
+                    font-family: Theme.font-dot;
+                    font-size: 19px;
+                    color: #FFFFFF;
+                }
+                RoundedPill {
+                    compact: true;
+                    icon-name: "close";
+                    label: "Close";
+                    clicked => { Store.dispatch("dismiss_modal", "", ""); }
+                }
+            }
+            if Store.active-modal == "weather" : VerticalLayout {
+                spacing: 8px;
+                Text {
+                    text: "\{Store.weather-temp}  ·  \{Store.weather-desc}  ·  \{Store.wx-high-low}";
+                    font-family: Theme.font-display;
+                    font-weight: 700;
+                    font-size: 20px;
+                    color: #FFFFFF;
+                }
+            }
+            d-flick := Flickable {
+                vertical-stretch: 1;
+                interactive: true;
+                content-width: self.width;
+                content-height: max(self.height, Store.detail-rows.length * 50px);
+                VerticalLayout {
+                    width: d-flick.width;
+                    spacing: 6px;
+                    for r[i] in Store.detail-rows : Rectangle {
+                        height: 44px;
+                        border-radius: 12px;
+                        background: Theme.glass-card;
+                        border-width: Store.modal-focus-idx == i ? 2px : 1px;
+                        border-color: Store.modal-focus-idx == i ? #FFFFFF : Theme.glass-border;
+                        HorizontalLayout {
+                            padding-left: 14px;
+                            padding-right: 14px;
+                            alignment: space-between;
+                            VerticalLayout {
+                                alignment: center;
+                                Text { text: r.title; font-size: 13px; color: #FFFFFF; overflow: elide; }
+                                if r.sub != "" : Text { text: r.sub; font-size: 10.5px; color: Theme.text-muted; }
+                            }
+                            if r.tag != "" : Text { text: r.tag; font-family: Theme.font-dot; font-size: 11px; color: Theme.nothing-red; vertical-alignment: center; }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

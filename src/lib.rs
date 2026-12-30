@@ -1,53 +1,75 @@
+//! FerroDeck v3.0 — Rust-First GPU-Accelerated Android TV & Low-RAM STB Launcher.
+//!
+//! Enforces:
+//! - P1: Onboarding unmounts Home shell completely + modal FocusScope trap + hard `launch_app` guard.
+//! - P2: Event-driven ConnectivityManager Wi-Fi state (zero polling, zero Location-OFF errors).
+//! - P3: Zero startup audio/media extractor probing.
+//! - Demand-driven 60 Hz Slint tick loop (`0.0%` idle CPU when animations rest).
+//! - 900 MB RAM budget: 720p RGB565 heroes, 160px icons, 120 ms swap debounce, LRU cache.
+
+mod adb;
+mod anim;
+mod debloater;
+mod input;
 mod jni_bridge;
 mod models;
+mod net;
 mod nav;
+mod signage;
+mod state;
 mod settings_menu;
+mod tex_cache;
 
+use crate::input::{PointerKind, RawInputEvent, RawPointerEvent};
 use crate::jni_bridge::send_to_java;
 use crate::models::{
-    parse_hex_color, AppEntryJson, BtDevJson, CcStateJson, DetailPayload, InputJson, ProfileJson,
-    RecentJson, RuntimeState, SearchPayload, StateSyncPayload, UpdateResultJson, WeatherPayload,
-    WidgetJson, WifiNetJson,
+    AppEntryJson, BtDevJson, CcStateJson, FocusZone, InputJson, Modal, NavTab, RecentJson,
+    RuntimeState, StateSyncPayload, UpdateResultJson, WifiNetJson,
 };
-use crate::nav::handle_key_event;
+use crate::nav::{close_modal, complete_onboarding, guarded_launch_app, handle_raw_key, open_modal, switch_tab};
 use crate::settings_menu::{execute_settings_row, rebuild_settings_rows};
-use slint::{ComponentHandle, Image, ModelRc, Rgba8Pixel, SharedPixelBuffer, Timer, TimerMode, VecModel, Weak};
+use crate::state::apps::{apply_input_overrides, apply_overrides, filter_apps_grid, filter_home_rail, AppFilter, HomeCat};
+use crate::state::read_system_telemetry;
+use crate::tex_cache::{downscale_rgba_icon, procedural_obsidian_hero};
+use slint::{ComponentHandle, Image, ModelRc, Timer, TimerMode, VecModel};
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 slint::include_modules!();
 
 pub enum UiEvent {
     OpenTarget(String, String),
-    Key { key_code: i32, action: i32, repeat: i32 },
-    VoiceHud { visible: bool, listening: bool, level: f32, title: String, body: String },
+    OnPause,
+    Key(RawInputEvent),
+    Pointer(RawPointerEvent),
+    VoiceText { text: String, is_final: bool, listening: bool, level: f32 },
     Apps(Vec<AppEntryJson>),
     StateSync(StateSyncPayload),
+    NetworkState { wifi_enabled: bool, wifi_connected: bool, has_ethernet: bool, label: String, bars: i32 },
+    VolumeChanged { val: i32, max_val: i32, muted: bool, output: String, show_osd: bool },
     ControlCenter { cc: CcStateJson, wifi: Vec<WifiNetJson>, bt: Vec<BtDevJson> },
-    Dashboard(Vec<WidgetJson>),
-    DashboardDetail(DetailPayload),
-    Search(SearchPayload),
-    Weather(WeatherPayload),
     Inputs(Vec<InputJson>),
     Recents(Vec<RecentJson>),
-    Profiles(Vec<ProfileJson>),
-    ButtonCaptured { key_id: i32, label: String },
+    IconBytes { key: String, bytes: Vec<u8> },
+    IconPixels { key: String, w: u32, h: u32, bytes: Vec<u8> },
     TextPromptResult { purpose: String, value: String },
-    BackdropPixels { target_id: i32, buf: SharedPixelBuffer<Rgba8Pixel> },
-    IconPixels { key: String, buf: SharedPixelBuffer<Rgba8Pixel> },
     Toast(String),
-    UpdateResult(UpdateResultJson),
-    SetAmbient(bool),
-    DismissTarget(String),
+    WeatherFetched(net::weather::WeatherCache),
+    DashboardFetched(net::dashboard::DashboardSnapshot),
+    SearchFetched(String, Vec<models::SearchTitleJson>, Option<(String, String)>),
+    UpdateFetched(UpdateResultJson),
+    AdbResult(bool, String),
+    DebloatResult(Vec<String>, String),
+    IcalFetched(Vec<state::calendar_notes::CalEvent>),
 }
 
 struct UiContext {
-    ui: Weak<MainWindow>,
+    ui: slint::Weak<MainWindow>,
     state: RuntimeState,
+    anim_timer: Timer,
     toast_timer: Timer,
-    refresh_timer: Timer,
-    sync_timer: Timer,
 }
 
 thread_local! {
@@ -59,8 +81,8 @@ thread_local! {
 pub fn android_main(app: slint::android::AndroidApp) {
     android_logger::init_once(
         android_logger::Config::default()
-            .with_max_level(log::LevelFilter::Info)
-            .with_tag("FerroDeck"),
+            .with_max_level(log::LevelFilter::Debug)
+            .with_tag("Ferrodeck"),
     );
 
     if let Err(e) = slint::android::init(app) {
@@ -76,55 +98,105 @@ pub fn android_main(app: slint::android::AndroidApp) {
         }
     };
 
-    let weak = ui.as_weak();
-    UI_CTX.with(|cell| {
-        *cell.borrow_mut() = Some(UiContext {
-            ui: weak.clone(),
-            state: RuntimeState::default(),
-            toast_timer: Timer::default(),
-            refresh_timer: Timer::default(),
-            sync_timer: Timer::default(),
-        });
-    });
-
-    ui.global::<Store>().on_dispatch(move |cmd, arg1, arg2| {
-        handle_store_dispatch(cmd.as_str(), arg1.as_str(), arg2.as_str());
-    });
-
+    init_ui_context(&ui);
     send_to_java("init_sync", "", "");
-
-    // Ensure startup state sync retries smoothly until Java/Slint event loop handshake completes
-    UI_CTX.with(|cell| {
-        if let Some(ctx) = cell.borrow().as_ref() {
-            let mut ticks = 0u32;
-            ctx.sync_timer.start(TimerMode::Repeated, Duration::from_millis(250), move || {
-                ticks += 1;
-                let done = UI_CTX.with(|c| {
-                    let b = c.borrow();
-                    match b.as_ref() {
-                        Some(st) => {
-                            if !st.state.synced_once && ticks <= 24 {
-                                send_to_java("init_sync", "", "");
-                            }
-                            st.state.synced_once || ticks >= 24
-                        }
-                        None => true,
-                    }
-                });
-                if done {
-                    UI_CTX.with(|c| {
-                        if let Some(st) = c.borrow().as_ref() {
-                            st.sync_timer.stop();
-                        }
-                    });
-                }
-            });
-        }
-    });
 
     if let Err(e) = ui.run() {
         log::error!("Slint run loop exited with error: {e:?}");
     }
+}
+
+pub fn init_ui_context(ui: &MainWindow) {
+    let weak = ui.as_weak();
+    let mut initial = RuntimeState::default();
+    let hero = procedural_obsidian_hero(640, 360, 0);
+    let hero_img = Image::from_rgba8(hero.to_slint_buffer());
+    initial.tex_cache.heroes.insert("obsidian_0".into(), hero);
+
+    UI_CTX.with(|cell| {
+        *cell.borrow_mut() = Some(UiContext {
+            ui: weak.clone(),
+            state: initial,
+            anim_timer: Timer::default(),
+            toast_timer: Timer::default(),
+        });
+    });
+
+    ui.global::<Store>().set_bg_image(hero_img);
+    ui.global::<Store>().on_dispatch(move |cmd, arg1, arg2| {
+        handle_store_dispatch(cmd.as_str(), arg1.as_str(), arg2.as_str());
+    });
+
+    UI_CTX.with(|cell| {
+        if let Some(ctx) = cell.borrow().as_ref() {
+            if let Some(u) = ctx.ui.upgrade() {
+                sync_all_to_store(&u, &ctx.state);
+                rebuild_settings_rows(&u, &ctx.state);
+            }
+        }
+    });
+}
+
+/// Start the demand-driven 60 Hz Slint Timer only while `anim.is_active()`.
+/// Stops completely at rest for 0.0% idle CPU.
+fn ensure_anim_loop(ctx: &UiContext) {
+    if !ctx.state.anim.is_active() {
+        ctx.anim_timer.stop();
+        return;
+    }
+    if ctx.anim_timer.running() {
+        return;
+    }
+    ctx.anim_timer.start(TimerMode::Repeated, Duration::from_millis(16), || {
+        UI_CTX.with(|cell| {
+            let mut borrow = cell.borrow_mut();
+            let Some(ctx) = borrow.as_mut() else { return; };
+            let Some(ui) = ctx.ui.upgrade() else {
+                ctx.anim_timer.stop();
+                return;
+            };
+            let now = Instant::now();
+            let dt = now.duration_since(ctx.state.last_tick).as_secs_f32();
+            ctx.state.last_tick = now;
+
+            let (snap, hero_fired) = ctx.state.anim.step(dt);
+            let store = ui.global::<Store>();
+            store.set_anim_card_scale(snap.card.scale);
+            store.set_anim_card_y(snap.card.y_lift);
+            store.set_anim_card_rim(snap.card.rim_alpha);
+            store.set_anim_card_dot(snap.card.red_dot_alpha);
+            store.set_anim_nav_pill_x(snap.nav_pill_x);
+            store.set_anim_shelf_x(snap.shelf_scroll_x);
+            store.set_anim_drawer_x(snap.drawer.slide_x);
+            store.set_anim_drawer_dim(snap.drawer.backdrop_dim);
+            store.set_anim_drawer_fade(snap.drawer.inner_fade);
+            store.set_anim_search_t(snap.search_t);
+            store.set_anim_modal_t(snap.modal_t);
+            store.set_anim_vol_osd_t(snap.volume_osd_t);
+            store.set_anim_hero_fade(snap.hero_fade_t);
+            store.set_voice_phase(snap.voice_phase);
+
+            // Track FPS only when HUD enabled
+            if ctx.state.cfg.show_fps_hud {
+                ctx.state.fps_frames += 1;
+                let elapsed = ctx.state.fps_window_start.elapsed().as_secs_f32();
+                if elapsed >= 1.0 {
+                    ctx.state.fps = (ctx.state.fps_frames as f32 / elapsed).round() as i32;
+                    ctx.state.fps_frames = 0;
+                    ctx.state.fps_window_start = now;
+                    store.set_fps_value(ctx.state.fps);
+                }
+            }
+
+            if hero_fired {
+                apply_settled_hero(&ui, &mut ctx.state);
+            }
+
+            if !snap.still_active {
+                ctx.anim_timer.stop();
+            }
+        });
+    });
 }
 
 fn handle_store_dispatch(cmd: &str, arg1: &str, arg2: &str) {
@@ -132,146 +204,212 @@ fn handle_store_dispatch(cmd: &str, arg1: &str, arg2: &str) {
         let mut borrow = cell.borrow_mut();
         let Some(ctx) = borrow.as_mut() else { return; };
         let Some(ui) = ctx.ui.upgrade() else { return; };
-        let store = ui.global::<Store>();
+        let st = &mut ctx.state;
 
         match cmd {
-            "dismiss_modal" => {
-                store.set_screen("home".into());
-                send_to_java("back_to_external", "", "");
-            }
-            "open_dashboard" => {
-                store.set_screen("home".into());
-                if store.get_home_section() == 3 {
-                    let dock_len = crate::nav::visible_dock_apps(&ctx.state).len() as i32;
-                    store.set_home_section(2);
-                    store.set_focus_idx(if dock_len > 0 { dock_len - 1 } else { 901 });
+            "setup_next" => {
+                if st.setup_step < 3 {
+                    st.setup_step += 1;
                 } else {
-                    store.set_home_section(3);
-                    store.set_focus_idx(0);
+                    complete_onboarding(st, &send_to_java);
                 }
             }
-            "open_voice" => {
-                if store.get_voice_visible() {
-                    store.set_voice_visible(false);
-                    store.set_voice_listening(false);
-                    send_to_java("stop_voice", "", "");
-                } else {
-                    send_to_java("open_voice", "", "");
-                }
+            "setup_back" => {
+                st.setup_step = (st.setup_step - 1).max(0);
             }
-            "stop_voice" => {
-                store.set_voice_visible(false);
-                store.set_voice_listening(false);
-                send_to_java("stop_voice", "", "");
-            }
-            "refresh_home" => {
-                store.set_refreshing(true);
-                send_to_java("refresh_home", "", "");
-                let w = ctx.ui.clone();
-                ctx.refresh_timer.start(TimerMode::SingleShot, Duration::from_millis(1200), move || {
-                    if let Some(u) = w.upgrade() {
-                        u.global::<Store>().set_refreshing(false);
+            "setup_complete" => complete_onboarding(st, &send_to_java),
+            "switch_tab" => {
+                if !st.show_onboarding {
+                    close_modal(st, &send_to_java);
+                    if let Ok(idx) = arg1.parse::<i32>() {
+                        switch_tab(st, NavTab::from_i32(idx));
+                        if st.active_tab == NavTab::Settings {
+                            rebuild_settings_rows(&ui, st);
+                        }
                     }
-                });
+                }
             }
-            "open_other_apps" => {
-                store.set_screen("other_apps".into());
-                store.set_modal_focus_idx(0);
+            "set_home_cat" => {
+                st.home_cat = HomeCat::from_str(arg1);
+                st.focus_idx = 0;
+                st.anim.set_shelf_scroll(0.0);
+                st.anim.pulse_card_focus();
+                st.anim.schedule_hero_swap();
+            }
+            "set_app_filter" => {
+                st.app_filter = AppFilter::from_str(arg1);
+                st.focus_idx = 0;
+                st.anim.pulse_card_focus();
+            }
+            "launch_app" => guarded_launch_app(st, arg1, if arg2.is_empty() { "ui_click" } else { arg2 }, &send_to_java),
+            "open_app_menu" => {
+                if !st.show_onboarding {
+                    if let Some(a) = st.apps.iter().find(|x| x.key == arg1 || x.pkg == arg1).cloned() {
+                        st.menu_app_key = a.key;
+                        st.menu_app_label = a.label;
+                        st.menu_app_pkg = a.pkg;
+                        st.menu_app_pinned = a.pinned;
+                        st.menu_app_hidden = a.hidden;
+                        open_modal(st, Modal::AppMenu, &send_to_java);
+                    }
+                }
+            }
+            "app_menu_action" => {
+                let key = st.menu_app_key.clone();
+                let pkg = st.menu_app_pkg.clone();
+                match arg1 {
+                    "launch" => {
+                        close_modal(st, &send_to_java);
+                        guarded_launch_app(st, &key, "app_menu_click", &send_to_java);
+                    }
+                    "pin" => {
+                        if !st.cfg.pinned_keys.remove(&key) {
+                            st.cfg.pinned_keys.insert(key);
+                        }
+                        apply_overrides(&mut st.apps, &st.cfg);
+                        st.cfg.save(&st.files_dir);
+                        close_modal(st, &send_to_java);
+                    }
+                    "hide" => {
+                        if !st.cfg.hidden_keys.remove(&key) {
+                            st.cfg.hidden_keys.insert(key);
+                        }
+                        apply_overrides(&mut st.apps, &st.cfg);
+                        st.cfg.save(&st.files_dir);
+                        close_modal(st, &send_to_java);
+                    }
+                    "rename" => send_to_java("prompt_text", "rename_app", &format!("Rename {}|{}|0", st.menu_app_label, st.menu_app_label)),
+                    "clear_cache" => send_to_java("app_action", &pkg, "clear_cache"),
+                    "force_stop" => send_to_java("app_action", &pkg, "force_stop"),
+                    "info" => send_to_java("app_action", &pkg, "info"),
+                    _ => {}
+                }
             }
             "open_control_center" => {
-                store.set_screen("control_center".into());
-                store.set_cc_view(if arg1.is_empty() { "grid".into() } else { arg1.into() });
-                store.set_cc_focus_idx(0);
-                send_to_java("cc_refresh", "", "");
-                if arg1 == "wifi" {
+                if st.active_modal == Modal::ControlCenter {
+                    close_modal(st, &send_to_java);
+                } else {
+                    open_modal(st, Modal::ControlCenter, &send_to_java);
+                }
+            }
+            "cc_toggle_wifi_panel" => {
+                st.cc_show_wifi_panel = !st.cc_show_wifi_panel;
+                st.cc_show_bt_panel = false;
+                if st.cc_show_wifi_panel {
+                    // P2: explicit user action only
                     send_to_java("cc_wifi_scan", "", "");
-                } else if arg1 == "bluetooth" {
+                }
+            }
+            "cc_toggle_bt_panel" => {
+                st.cc_show_bt_panel = !st.cc_show_bt_panel;
+                st.cc_show_wifi_panel = false;
+                if st.cc_show_bt_panel {
                     send_to_java("cc_bt_scan", "", "");
                 }
             }
-            "open_search" => {
-                store.set_screen("search".into());
-                store.set_modal_focus_idx(0);
-                send_to_java("search_query", &store.get_search_query(), "all");
+            "cc_toggle_transparency" => {
+                st.cfg.liquid_glass_blur = !st.cfg.liquid_glass_blur;
+                st.cfg.save(&st.files_dir);
             }
-            "open_weather" => {
-                store.set_screen("weather".into());
-                store.set_modal_focus_idx(0);
+            "cc_toggle_caffeine" => {
+                st.cfg.caffeine_on = !st.cfg.caffeine_on;
+                st.cfg.save(&st.files_dir);
+                send_to_java("cc_caffeine_toggle", if st.cfg.caffeine_on { "1" } else { "0" }, "");
             }
-            "open_recents" => {
-                store.set_screen("recents".into());
-                store.set_modal_focus_idx(0);
-                send_to_java("recents_refresh", "", "");
+            "cc_vol_set" => {
+                send_to_java("cc_vol_set", arg1, "");
+                st.anim.trigger_volume_osd();
             }
-            "open_inputs" => {
-                store.set_screen("inputs".into());
-                store.set_modal_focus_idx(0);
-                send_to_java("inputs_refresh", "", "");
+            "open_search" => open_modal(st, Modal::Search, &send_to_java),
+            "search_submit" => {
+                let q = arg1.trim().to_string();
+                st.search.query = q.clone();
+                if !q.is_empty() {
+                    run_search_async(st, q);
+                }
             }
-            "open_profiles" => {
-                store.set_screen("profiles".into());
-                store.set_modal_focus_idx(0);
+            "open_voice" => {
+                send_to_java("open_voice", "", "");
+                st.anim.set_voice_listening(true);
             }
-            "open_settings" => {
-                store.set_screen("settings".into());
-                let cat = match arg1 {
-                    "weather" => 1,
-                    "apps" => 2,
-                    "profiles" => 3,
-                    "control_panel" => 4,
-                    "button_mapper" => 5,
-                    "quick" => 6,
-                    "language" => 7,
-                    "advanced" | "default_home" | "cyt_launchers" => 8,
-                    "updates" => 9,
-                    "about" => 10,
-                    _ => 0,
-                };
-                store.set_settings_cat_idx(cat);
-                store.set_settings_in_rows(cat != 0);
-                store.set_settings_row_idx(0);
-                rebuild_settings_rows(&ui, &ctx.state);
+            "stop_voice" => {
+                send_to_java("stop_voice", "", "");
+                st.anim.set_voice_listening(false);
+            }
+            "open_profiles" => open_modal(st, Modal::Profiles, &send_to_java),
+            "profile_switch" => {
+                st.cfg.active_profile_id = arg1.to_string();
+                st.cfg.save(&st.files_dir);
+                close_modal(st, &send_to_java);
+            }
+            "profile_add" => send_to_java("prompt_text", "new_profile", "New Profile Name||0"),
+            "dismiss_modal" => close_modal(st, &send_to_java),
+            "open_widget" => {
+                if arg1 == "cleanup" {
+                    send_to_java("cc_clean_ram", "", "");
+                } else if arg1 == "weather" {
+                    open_modal(st, Modal::Weather, &send_to_java);
+                } else {
+                    let notes_v: Vec<_> = st.cfg.notes.iter().map(|n| (n.text.clone(), n.done)).collect();
+                    let ev_v: Vec<_> = st.cfg.local_events.iter().chain(st.ical_events.iter()).map(|e| (e.title.clone(), e.dt_start.clone())).collect();
+                    st.detail = net::dashboard::build_detail_payload(arg1, &st.dash_snap, &notes_v, &ev_v);
+                    open_modal(st, Modal::Detail, &send_to_java);
+                }
             }
             "settings_select_cat" => {
                 if let Ok(idx) = arg1.parse::<i32>() {
-                    store.set_settings_cat_idx(idx.clamp(0, 10));
-                    store.set_settings_in_rows(false);
-                    rebuild_settings_rows(&ui, &ctx.state);
+                    st.settings_cat_idx = idx.clamp(0, 8);
+                    st.settings_in_rows = false;
+                    st.settings_row_idx = 0;
+                    rebuild_settings_rows(&ui, st);
                 }
             }
             "settings_row_click" => {
                 if let Ok(ridx) = arg2.parse::<i32>() {
-                    store.set_settings_in_rows(true);
-                    store.set_settings_row_idx(ridx);
+                    st.settings_in_rows = true;
+                    st.settings_row_idx = ridx;
                 }
-                execute_settings_row(arg1, &ctx.state, &|c, a1, a2| {
-                    if c == "open_weather_local" {
-                        store.set_screen("weather".into());
-                        store.set_modal_focus_idx(0);
-                    } else if c == "open_profiles_local" {
-                        store.set_screen("profiles".into());
-                        store.set_modal_focus_idx(0);
-                    } else if c == "open_cc_local" {
-                        store.set_screen("control_center".into());
-                        store.set_cc_view("grid".into());
-                        store.set_cc_focus_idx(0);
-                        send_to_java("cc_refresh", "", "");
-                    } else if c == "open_setup_local" {
-                        store.set_setup_step(0);
-                        store.set_screen("setup".into());
-                        send_to_java("setup_enter", "", "");
-                    } else {
-                        send_to_java(c, a1, a2);
+                execute_settings_row(arg1, st, &send_to_java);
+                rebuild_settings_rows(&ui, st);
+            }
+            "set_spring_stiffness" => {
+                if let Ok(k) = arg1.parse::<f32>() {
+                    st.cfg.spring_stiffness = k.clamp(140.0, 420.0);
+                    st.anim.set_spring_speed(st.cfg.spring_stiffness);
+                    st.cfg.save(&st.files_dir);
+                    rebuild_settings_rows(&ui, st);
+                }
+            }
+            "set_clock_style" => {
+                st.cfg.clock_style = arg1.to_string();
+                st.cfg.save(&st.files_dir);
+                rebuild_settings_rows(&ui, st);
+            }
+            "hover_tile" => {
+                if let Ok(idx) = arg1.parse::<i32>() {
+                    if st.focus_idx != idx {
+                        st.focus_zone = FocusZone::Content;
+                        st.focus_idx = idx;
+                        st.anim.pulse_card_focus();
+                        if st.active_tab == NavTab::Home {
+                            st.anim.schedule_hero_swap();
+                        }
                     }
-                });
+                }
             }
-            "setup_complete" => {
-                store.set_screen("home".into());
-                store.set_setup_done(true);
-                send_to_java("setup_complete", "", "");
+            "scroll_shelf" => {
+                if let Ok(dx) = arg1.parse::<f32>() {
+                    let next = (st.anim.shelf_scroll_x.target + dx).max(0.0);
+                    st.anim.set_shelf_scroll(next);
+                }
             }
+            "input_switch" => send_to_java("input_switch", arg1, ""),
+            "input_rename" => send_to_java("prompt_text", "rename_input", &format!("Rename Input|{arg1}|0")),
             _ => send_to_java(cmd, arg1, arg2),
         }
+
+        sync_all_to_store(&ui, st);
+        ensure_anim_loop(ctx);
     });
 }
 
@@ -280,432 +418,745 @@ pub fn on_ui_event(ev: UiEvent) {
         let mut borrow = cell.borrow_mut();
         let Some(ctx) = borrow.as_mut() else { return; };
         let Some(ui) = ctx.ui.upgrade() else { return; };
-        let store = ui.global::<Store>();
+        let st = &mut ctx.state;
 
         match ev {
-            UiEvent::OpenTarget(target, arg) => {
-                if target == "settings" {
-                    handle_store_dispatch("open_settings", &arg, "");
-                } else if target == "setup" {
-                    store.set_setup_step(0);
-                    store.set_screen("setup".into());
-                    send_to_java("setup_enter", "", "");
-                } else if target == "search" {
-                    if !arg.is_empty() {
-                        store.set_search_query(arg.clone().into());
+            UiEvent::OpenTarget(tgt, _arg) => {
+                if !st.show_onboarding {
+                    match tgt.as_str() {
+                        "control_center" => open_modal(st, Modal::ControlCenter, &send_to_java),
+                        "search" => open_modal(st, Modal::Search, &send_to_java),
+                        "inputs" => switch_tab(st, NavTab::Inputs),
+                        "settings" => {
+                            switch_tab(st, NavTab::Settings);
+                            rebuild_settings_rows(&ui, st);
+                        }
+                        "recents" => open_modal(st, Modal::Recents, &send_to_java),
+                        "profiles" => open_modal(st, Modal::Profiles, &send_to_java),
+                        "widgets" => switch_tab(st, NavTab::Widgets),
+                        _ => {}
                     }
-                    store.set_screen("search".into());
-                    store.set_modal_focus_idx(0);
-                    send_to_java("search_query", &arg, "all");
-                } else if target == "control_center" {
-                    handle_store_dispatch("open_control_center", &arg, "");
-                } else if target == "recents" {
-                    handle_store_dispatch("open_recents", "", "");
-                } else if target == "inputs" {
-                    handle_store_dispatch("open_inputs", "", "");
-                } else if target == "weather" {
-                    handle_store_dispatch("open_weather", "", "");
-                } else if target == "ambient" {
-                    store.set_ambient_mode(true);
                 }
             }
-            UiEvent::Key { key_code, action, repeat } => {
-                handle_key_event(&ui, &mut ctx.state, key_code, action, repeat, &|c, a1, a2| {
-                    send_to_java(c, a1, a2);
-                });
+            UiEvent::OnPause => {
+                st.anim.set_voice_listening(false);
             }
-            UiEvent::VoiceHud { visible, listening, level, title, body } => {
-                store.set_voice_visible(visible);
+            UiEvent::Key(k) => {
+                handle_raw_key(&ui, st, k, &send_to_java);
+            }
+            UiEvent::Pointer(p) => {
+                let mode = input::detect_input_mode(p.source_flags, p.vendor_id, 0, st.input_mode);
+                st.input_mode = mode;
+                if p.kind == PointerKind::Scroll && st.active_modal == Modal::None && st.active_tab == NavTab::Home {
+                    st.anim.set_shelf_scroll((st.anim.shelf_scroll_x.target + p.scroll_delta * 110.0).max(0.0));
+                }
+            }
+            UiEvent::VoiceText { text, is_final, listening, level } => {
+                st.anim.set_voice_listening(listening);
+                let store = ui.global::<Store>();
                 store.set_voice_listening(listening);
-                store.set_voice_level(level);
-                store.set_voice_title(title.into());
-                store.set_voice_body(body.into());
-            }
-            UiEvent::Apps(apps) => {
-                ctx.state.apps = apps;
-                sync_apps_to_store(&ui, &ctx.state);
-                if store.get_screen() == "settings" {
-                    rebuild_settings_rows(&ui, &ctx.state);
+                store.set_voice_level(level.clamp(0.0, 1.0));
+                store.set_voice_transcript(text.clone().into());
+                if is_final && !text.trim().is_empty() {
+                    handle_voice_command(st, &text);
                 }
+            }
+            UiEvent::Apps(mut apps) => {
+                apply_overrides(&mut apps, &st.cfg);
+                st.apps = apps;
+                apply_settled_hero(&ui, st);
             }
             UiEvent::StateSync(sync) => {
-                ctx.state.synced_once = true;
-                ctx.state.sync = sync.clone();
-                store.set_setup_done(sync.setup_done);
-                store.set_look_mode(sync.look_mode.into());
-                store.set_active_scene(sync.active_scene.into());
-                store.set_clock_style(sync.clock_style.into());
-                store.set_clock_align(sync.clock_align.into());
-                store.set_clock_24h(sync.clock_24h);
-                store.set_time_text(sync.time_text.into());
-                store.set_date_text(sync.date_text.into());
-                store.set_dock_scale_pct(sync.dock_scale_pct);
-                store.set_dock_rows(sync.dock_rows);
-                store.set_dashboard_enabled(sync.dashboard_enabled);
-                store.set_version_text(sync.version.into());
-                store.set_wifi_status(sync.wifi_status.into());
-                store.set_has_ethernet(sync.has_ethernet);
-                let wtemp = if sync.weather_temp.is_empty() { "--°".to_string() } else { sync.weather_temp };
-                store.set_weather_temp(wtemp.into());
-                store.set_weather_city(sync.weather_city.into());
-                store.set_weather_desc(sync.weather_desc.into());
-                store.set_profile_name(sync.profile_name.into());
-                store.set_profile_emoji(sync.profile_emoji.into());
-
-                let cw: Vec<CwItem> = sync
-                    .continue_watching
-                    .into_iter()
-                    .map(|c| CwItem {
-                        key: c.key.into(),
-                        title: c.title.into(),
-                        sub: c.sub.into(),
-                        badge: c.badge.into(),
-                    })
-                    .collect();
-                store.set_cw_items(ModelRc::from(Rc::new(VecModel::from(cw))));
-                if store.get_screen() == "settings" {
-                    rebuild_settings_rows(&ui, &ctx.state);
+                let first = !st.synced_once;
+                st.synced_once = true;
+                if !sync.files_dir.is_empty() && first {
+                    st.files_dir = PathBuf::from(&sync.files_dir);
+                    st.cfg = state::PersistentConfig::load(&st.files_dir);
+                    st.show_onboarding = !st.cfg.setup_done && !sync.setup_done;
+                    st.anim.set_spring_speed(st.cfg.spring_stiffness);
+                    st.button_mapper.load(&st.cfg.button_mappings, st.cfg.bm_home_fix, st.cfg.bm_vol_fix_mode);
+                    send_to_java(
+                        "set_input_guard",
+                        if st.show_onboarding { "1" } else { "0" },
+                        if st.active_modal != Modal::None { "1" } else { "0" },
+                    );
+                    refresh_weather_async(st);
+                    refresh_dashboard_async(st);
+                    probe_adb_async(st);
+                    if !st.cfg.ical_url.is_empty() {
+                        fetch_ical_async(&st.cfg.ical_url);
+                    }
+                }
+                st.sys = sync;
+                if st.active_tab == NavTab::Settings {
+                    rebuild_settings_rows(&ui, st);
+                }
+            }
+            UiEvent::NetworkState { wifi_enabled, wifi_connected, has_ethernet, label, bars } => {
+                // P2: Pure event-driven ConnectivityManager update (zero polling!)
+                st.sys.wifi_enabled = wifi_enabled;
+                st.sys.wifi_connected = wifi_connected;
+                st.sys.has_ethernet = has_ethernet;
+                st.sys.wifi_status = label;
+                st.sys.wifi_bars = bars;
+            }
+            UiEvent::VolumeChanged { val, max_val, muted, output, show_osd } => {
+                st.sys.volume_val = val;
+                st.sys.volume_max = max_val.max(1);
+                st.sys.volume_muted = muted;
+                if !output.is_empty() {
+                    st.sys.audio_output = output;
+                }
+                if show_osd {
+                    st.anim.trigger_volume_osd();
                 }
             }
             UiEvent::ControlCenter { cc, wifi, bt } => {
-                ctx.state.wifi_nets = wifi.clone();
-                ctx.state.bt_devices = bt.clone();
-                store.set_cc_wifi_enabled(cc.wifi_enabled);
-                store.set_cc_wifi_status(cc.wifi_status.into());
-                store.set_cc_wifi_bars(cc.wifi_bars);
-                store.set_cc_bt_enabled(cc.bt_enabled);
-                store.set_cc_bt_status(cc.bt_status.into());
-                store.set_cc_bt_discovering(cc.bt_discovering);
-                store.set_cc_mem_text(cc.memory_text.into());
-                store.set_cc_mem_pct(cc.memory_pct);
-                store.set_cc_dnd_on(cc.dnd_on);
-                store.set_cc_vol_val(cc.volume_val);
-                store.set_cc_vol_max(cc.volume_max.max(1));
-                store.set_cc_vol_muted(cc.volume_muted);
-                store.set_cc_audio_output(cc.audio_output.into());
-                store.set_cc_sleep_text(cc.sleep_text.into());
-                store.set_cc_caffeine_on(cc.caffeine_on);
-                store.set_cc_transparent(cc.transparent_style);
-                store.set_cc_notice(cc.notice.into());
-
-                let w_items: Vec<WifiNetItem> = wifi
-                    .into_iter()
-                    .map(|n| WifiNetItem {
-                        ssid: n.ssid.into(),
-                        security: n.security.into(),
-                        connected: n.connected,
-                        saved: n.saved,
-                        secured: n.secured,
-                        bars: n.bars,
-                    })
-                    .collect();
-                store.set_cc_wifi_nets(ModelRc::from(Rc::new(VecModel::from(w_items))));
-
-                let b_items: Vec<BtDeviceItem> = bt
-                    .into_iter()
-                    .map(|b| BtDeviceItem {
-                        address: b.address.into(),
-                        name: b.name.into(),
-                        status: b.status.into(),
-                        kind: b.kind.into(),
-                        paired: b.paired,
-                        connected: b.connected,
-                    })
-                    .collect();
-                store.set_cc_bt_devices(ModelRc::from(Rc::new(VecModel::from(b_items))));
-            }
-            UiEvent::Dashboard(widgets) => {
-                ctx.state.widgets = widgets.clone();
-                let w_items: Vec<WidgetCard> = widgets
-                    .into_iter()
-                    .map(|w| WidgetCard {
-                        id: w.id.into(),
-                        header: w.header.into(),
-                        badge: w.badge.into(),
-                        title: w.title.into(),
-                        line1: w.line1.into(),
-                        line2: w.line2.into(),
-                        accent: parse_hex_color(&w.accent, 0x38BDF8),
-                    })
-                    .collect();
-                store.set_widgets(ModelRc::from(Rc::new(VecModel::from(w_items))));
-            }
-            UiEvent::DashboardDetail(detail) => {
-                ctx.state.detail = detail.clone();
-                store.set_detail_id(detail.id.into());
-                store.set_detail_title(detail.title.into());
-                let rows: Vec<DetailRow> = detail
-                    .rows
-                    .into_iter()
-                    .map(|r| DetailRow {
-                        title: r.title.into(),
-                        sub: r.sub.into(),
-                        tag: r.tag.into(),
-                        action: r.action.into(),
-                    })
-                    .collect();
-                store.set_detail_rows(ModelRc::from(Rc::new(VecModel::from(rows))));
-                store.set_modal_focus_idx(0);
-                store.set_screen("detail".into());
-            }
-            UiEvent::Search(search) => {
-                ctx.state.search = search.clone();
-                store.set_search_query(search.query.into());
-                let recs: Vec<slint::SharedString> = search.recent.into_iter().map(Into::into).collect();
-                store.set_search_recent(ModelRc::from(Rc::new(VecModel::from(recs))));
-
-                let apps: Vec<AppItem> = search
-                    .apps
-                    .into_iter()
-                    .map(|a| AppItem {
-                        icon: ctx.state.icons.get(&a.key).cloned().unwrap_or_default(),
-                        key: a.key.into(),
-                        pkg: a.pkg.into(),
-                        label: a.label.into(),
-                        row: 0,
-                        other: false,
-                        hidden: false,
-                        special: false,
-                    })
-                    .collect();
-                store.set_search_apps(ModelRc::from(Rc::new(VecModel::from(apps))));
-
-                let titles: Vec<SearchTitleItem> = search
-                    .titles
-                    .into_iter()
-                    .map(|t| {
-                        let first = t.offers.first();
-                        let offer_label = first
-                            .map(|o| {
-                                if o.installed {
-                                    format!("Open in {}", o.service)
-                                } else {
-                                    format!("{} - {}", o.service, o.label)
-                                }
-                            })
-                            .unwrap_or_default();
-                        let offer_pkg = first.map(|o| o.pkg.clone()).unwrap_or_default();
-                        let offer_link = first
-                            .map(|o| if !o.deeplink.is_empty() { o.deeplink.clone() } else { o.web.clone() })
-                            .unwrap_or_default();
-                        SearchTitleItem {
-                            title: t.title.into(),
-                            kind: t.kind.into(),
-                            year: t.year.into(),
-                            rating: t.rating.into(),
-                            overview: t.overview.into(),
-                            offer_label: offer_label.into(),
-                            offer_pkg: offer_pkg.into(),
-                            offer_link: offer_link.into(),
-                        }
-                    })
-                    .collect();
-                store.set_search_titles(ModelRc::from(Rc::new(VecModel::from(titles))));
-            }
-            UiEvent::Weather(wx) => {
-                ctx.state.weather = wx.clone();
-                ctx.state.sync.weather_temp = wx.temp.clone();
-                ctx.state.sync.weather_city = wx.place.clone();
-                ctx.state.sync.weather_desc = wx.desc.clone();
-                store.set_wx_place(wx.place.clone().into());
-                store.set_wx_temp(wx.temp.clone().into());
-                store.set_wx_desc(wx.desc.clone().into());
-                store.set_wx_high_low(wx.high_low.into());
-                store.set_wx_unit(wx.unit.into());
-                store.set_weather_temp(wx.temp.into());
-                store.set_weather_city(wx.place.into());
-                store.set_weather_desc(wx.desc.into());
-                let hrs: Vec<WeatherHourItem> = wx
-                    .hours
-                    .into_iter()
-                    .map(|h| WeatherHourItem {
-                        time: h.time.into(),
-                        temp: h.temp.into(),
-                        desc: h.desc.into(),
-                    })
-                    .collect();
-                store.set_wx_hours(ModelRc::from(Rc::new(VecModel::from(hrs))));
-                let days: Vec<WeatherDayItem> = wx
-                    .days
-                    .into_iter()
-                    .map(|d| WeatherDayItem {
-                        day: d.day.into(),
-                        min_temp: d.min.into(),
-                        max_temp: d.max.into(),
-                        desc: d.desc.into(),
-                    })
-                    .collect();
-                store.set_wx_days(ModelRc::from(Rc::new(VecModel::from(days))));
-                if store.get_screen() == "settings" {
-                    rebuild_settings_rows(&ui, &ctx.state);
+                st.wifi_nets = wifi;
+                st.bt_devices = bt;
+                st.cc_dnd_on = cc.dnd_on;
+                st.cc_bt_discovering = cc.bt_discovering;
+                st.cc_notice = cc.notice;
+                st.sys.bt_enabled = cc.bt_enabled;
+                st.sys.bt_status = cc.bt_status;
+                st.sys.sleep_text = cc.sleep_text;
+                st.sys.caffeine_on = cc.caffeine_on;
+                st.sys.volume_val = cc.volume_val;
+                st.sys.volume_max = cc.volume_max.max(1);
+                st.sys.volume_muted = cc.volume_muted;
+                if !cc.audio_output.is_empty() {
+                    st.sys.audio_output = cc.audio_output;
                 }
             }
-            UiEvent::Inputs(inputs) => {
-                ctx.state.inputs = inputs.clone();
-                let list: Vec<InputDeviceItem> = inputs
-                    .into_iter()
-                    .filter(|i| !i.hidden)
-                    .map(|i| InputDeviceItem {
-                        key: i.key.into(),
-                        id: i.id.into(),
-                        label: i.label.into(),
-                        kind: i.kind.into(),
-                        connected: i.connected,
-                        hidden: i.hidden,
-                    })
-                    .collect();
-                store.set_tv_inputs(ModelRc::from(Rc::new(VecModel::from(list))));
+            UiEvent::Inputs(mut inputs) => {
+                apply_input_overrides(&mut inputs, &st.cfg);
+                st.inputs = inputs;
             }
             UiEvent::Recents(recents) => {
-                ctx.state.recents = recents.clone();
-                let list: Vec<AppItem> = recents
-                    .into_iter()
-                    .map(|r| AppItem {
-                        icon: ctx.state.icons.get(&r.key).cloned().unwrap_or_default(),
-                        key: r.key.into(),
-                        pkg: r.pkg.into(),
-                        label: r.label.into(),
-                        row: 0,
-                        other: false,
-                        hidden: false,
-                        special: false,
-                    })
-                    .collect();
-                store.set_recent_apps(ModelRc::from(Rc::new(VecModel::from(list))));
+                st.recents = recents;
             }
-            UiEvent::Profiles(profiles) => {
-                ctx.state.profiles = profiles.clone();
-                let list: Vec<ProfileItem> = profiles
-                    .into_iter()
-                    .map(|p| ProfileItem {
-                        id: p.id.into(),
-                        name: p.name.into(),
-                        emoji: p.emoji.into(),
-                        accent: parse_hex_color(&p.color, 0x38BDF8),
-                        active: p.active,
-                    })
-                    .collect();
-                store.set_profiles(ModelRc::from(Rc::new(VecModel::from(list))));
+            UiEvent::IconBytes { key, bytes } => {
+                if let Ok(buf) = tex_cache::decode_icon_bytes(&bytes) {
+                    st.icon_images.insert(key.clone(), Image::from_rgba8(buf.clone()));
+                    st.tex_cache.icons.insert(key, buf);
+                    if st.cfg.low_ram_900mb_mode {
+                        st.tex_cache.evict_for_low_ram();
+                    }
+                }
             }
-            UiEvent::ButtonCaptured { key_id, label } => {
-                store.set_settings_status_msg(format!("Captured: {label} ({key_id})").into());
+            UiEvent::IconPixels { key, w, h, bytes } => {
+                if let Some(buf) = downscale_rgba_icon(&bytes, w, h) {
+                    st.icon_images.insert(key.clone(), Image::from_rgba8(buf.clone()));
+                    st.tex_cache.icons.insert(key, buf);
+                }
             }
             UiEvent::TextPromptResult { purpose, value } => match purpose.as_str() {
-                "wifi_pwd" => {
-                    let ssid = store.get_cc_wifi_pwd_ssid().to_string();
-                    store.set_cc_wifi_pwd_input(value.clone().into());
-                    if !ssid.is_empty() && !value.is_empty() {
-                        send_to_java("cc_wifi_connect", &ssid, &format!("1|{value}"));
-                        store.set_cc_wifi_pwd_ssid("".into());
-                    }
-                }
                 "search" => {
-                    store.set_search_query(value.clone().into());
-                    send_to_java("search_query", &value, "all");
+                    st.search.query = value.clone();
+                    run_search_async(st, value);
                 }
                 "weather_city" => {
-                    send_to_java("weather_search_city", &value, "");
-                }
-                "weather_cities" => {
-                    // Auto-pick top city returned from Open-Meteo geocoding search
-                    if let Ok(arr) = serde_json::from_str::<Vec<serde_json::Value>>(&value) {
-                        if let Some(first) = arr.first() {
-                            send_to_java("weather_select_city", &first.to_string(), "");
+                    let q = value;
+                    net::NET_POOL.spawn(move || {
+                        if let Ok(places) = net::weather::search_city(&q) {
+                            if let Some(p) = places.first() {
+                                if let Ok(wc) = net::weather::fetch_forecast(p.lat, p.lon, &p.name, &p.country_code) {
+                                    post_ui(UiEvent::WeatherFetched(wc));
+                                }
+                            }
                         }
+                    });
+                }
+                "rename_app" => {
+                    let k = st.menu_app_key.clone();
+                    if !k.is_empty() && !value.trim().is_empty() {
+                        st.cfg.renamed_apps.insert(k, value.trim().to_string());
+                        apply_overrides(&mut st.apps, &st.cfg);
+                        st.cfg.save(&st.files_dir);
                     }
                 }
-                "add_note" => {
-                    if !value.trim().is_empty() {
-                        send_to_java("settings_action", "add_note", &value);
-                    }
-                }
-                "add_cal" => {
-                    if !value.trim().is_empty() {
-                        send_to_java("settings_action", "add_cal_event", &value);
+                "rename_input" => {
+                    let vis: Vec<_> = st.inputs.iter().filter(|x| !x.hidden).collect();
+                    if let Some(inp) = vis.get(st.focus_idx.max(0) as usize) {
+                        let k = inp.key.clone();
+                        if !value.trim().is_empty() {
+                            st.cfg.renamed_inputs.insert(k, value.trim().to_string());
+                            apply_input_overrides(&mut st.inputs, &st.cfg);
+                            st.cfg.save(&st.files_dir);
+                        }
                     }
                 }
                 "new_profile" => {
-                    if !value.trim().is_empty() {
-                        send_to_java("profile_create", &value, "");
-                    }
+                    let _ = state::profiles::add_profile(&mut st.cfg.profiles, &value);
+                    st.cfg.save(&st.files_dir);
                 }
                 _ => {}
             },
-            UiEvent::BackdropPixels { target_id, buf } => {
-                let img = Image::from_rgba8(buf);
-                match target_id {
-                    0 => store.set_bg_image(img),
-                    1 => store.set_fg_image(img),
-                    _ => store.set_glass_backdrop(img),
-                }
-            }
-            UiEvent::IconPixels { key, buf } => {
-                let img = Image::from_rgba8(buf);
-                ctx.state.icons.insert(key, img);
-                sync_apps_to_store(&ui, &ctx.state);
-            }
             UiEvent::Toast(msg) => {
-                store.set_toast_text(msg.into());
-                let w = ctx.ui.clone();
-                ctx.toast_timer.start(TimerMode::SingleShot, Duration::from_secs(3), move || {
-                    if let Some(u) = w.upgrade() {
-                        u.global::<Store>().set_toast_text("".into());
-                    }
-                });
+                show_toast(&ui, &ctx.toast_timer, &msg);
             }
-            UiEvent::UpdateResult(res) => {
-                ctx.state.update_status = if !res.success {
-                    if res.error.is_empty() { "Check failed".into() } else { res.error }
-                } else if !res.error.is_empty() && res.latest.is_empty() {
+            UiEvent::WeatherFetched(wc) => {
+                st.cfg.weather_city = wc.place.clone();
+                st.cfg.weather_country = wc.country_code.clone();
+                st.cfg.weather_lat = wc.lat;
+                st.cfg.weather_lon = wc.lon;
+                st.weather_payload = wc.to_payload(st.cfg.weather_fahrenheit);
+                st.weather_cache = Some(wc);
+                rebuild_widgets(st);
+            }
+            UiEvent::DashboardFetched(snap) => {
+                st.dash_snap = snap;
+                rebuild_widgets(st);
+            }
+            UiEvent::SearchFetched(q, titles, quick) => {
+                st.search.query = q.clone();
+                let lq = q.to_ascii_lowercase();
+                st.search.apps = st
+                    .apps
+                    .iter()
+                    .filter(|a| !a.hidden && a.label.to_ascii_lowercase().contains(&lq))
+                    .take(6)
+                    .map(|a| models::SearchAppJson {
+                        key: a.key.clone(),
+                        pkg: a.pkg.clone(),
+                        label: a.label.clone(),
+                    })
+                    .collect();
+                if let Some((qt, qb)) = quick {
+                    st.search.quick_title = qt;
+                    st.search.quick_meta = "QUICK ANSWER".into();
+                    st.search.quick_body = qb;
+                    st.search.quick_action_label.clear();
+                } else if let Some(first) = titles.first() {
+                    let off = first.offers.first();
+                    st.search.quick_title = if first.year.is_empty() {
+                        first.title.clone()
+                    } else {
+                        format!("{} ({})", first.title, first.year)
+                    };
+                    st.search.quick_meta = format!("{} · {} ★", first.kind, first.rating);
+                    st.search.quick_body = first.overview.clone();
+                    st.search.quick_action_label = off.map(|o| format!("Watch on {}", o.service)).unwrap_or_default();
+                    st.search.quick_pkg = off.map(|o| o.pkg.clone()).unwrap_or_default();
+                    st.search.quick_link = off.map(|o| if !o.deeplink.is_empty() { o.deeplink.clone() } else { o.web.clone() }).unwrap_or_default();
+                }
+                st.search.titles = titles;
+            }
+            UiEvent::UpdateFetched(res) => {
+                st.latest_update_url = res.download_url.clone();
+                st.latest_update_ver = res.latest.clone();
+                st.update_status = if !res.success {
                     res.error
                 } else if res.available {
-                    format!("Update Ready: v{}", res.latest)
-                } else if !res.current.is_empty() {
-                    format!("Up to date (v{})", res.current)
+                    format!("Update v{} ready", res.latest)
                 } else {
-                    "Up to date".into()
+                    format!("Up to date (v{})", res.current)
                 };
-                if store.get_screen() == "settings" {
-                    rebuild_settings_rows(&ui, &ctx.state);
+                if st.active_tab == NavTab::Settings {
+                    rebuild_settings_rows(&ui, st);
                 }
             }
-            UiEvent::SetAmbient(active) => {
-                store.set_ambient_mode(active);
-                if active {
-                    store.set_screen("home".into());
+            UiEvent::AdbResult(ok, msg) => {
+                st.adb_connected = ok;
+                st.adb_status_label = msg;
+                if st.active_tab == NavTab::Settings {
+                    rebuild_settings_rows(&ui, st);
                 }
             }
-            UiEvent::DismissTarget(which) => {
-                if store.get_screen().as_str() == which {
-                    store.set_screen("home".into());
+            UiEvent::DebloatResult(dis, msg) => {
+                for p in dis {
+                    if !st.cfg.disabled_debloat_pkgs.contains(&p) {
+                        st.cfg.disabled_debloat_pkgs.push(p);
+                    }
+                }
+                st.cfg.save(&st.files_dir);
+                show_toast(&ui, &ctx.toast_timer, &msg);
+                if st.active_tab == NavTab::Settings {
+                    rebuild_settings_rows(&ui, st);
                 }
             }
+            UiEvent::IcalFetched(evs) => {
+                st.ical_events = evs;
+                rebuild_widgets(st);
+            }
+        }
+
+        sync_all_to_store(&ui, st);
+        ensure_anim_loop(ctx);
+    });
+}
+
+fn post_ui(ev: UiEvent) {
+    let _ = slint::invoke_from_event_loop(move || on_ui_event(ev));
+}
+
+fn show_toast(ui: &MainWindow, timer: &Timer, msg: &str) {
+    let store = ui.global::<Store>();
+    store.set_toast_text(msg.into());
+    let weak = ui.as_weak();
+    timer.start(TimerMode::SingleShot, Duration::from_secs(3), move || {
+        if let Some(u) = weak.upgrade() {
+            u.global::<Store>().set_toast_text("".into());
         }
     });
 }
 
-fn sync_apps_to_store(ui: &MainWindow, st: &RuntimeState) {
+fn apply_settled_hero(ui: &MainWindow, st: &mut RuntimeState) {
+    let rail = filter_home_rail(&st.apps, st.home_cat, &st.cfg);
+    if let Some(app) = rail.get(st.focus_idx.max(0) as usize) {
+        st.active_hero_title = app.label.clone();
+        st.active_hero_badge = match st.home_cat {
+            HomeCat::Pinned => "PINNED APP".into(),
+            HomeCat::Media => "MEDIA STREAMING".into(),
+            _ => "READY TO LAUNCH".into(),
+        };
+        st.active_hero_meta = format!("{} · {}", app.category.to_uppercase(), st.sys.resolution_label);
+        st.active_hero_desc = format!("Open {} or manage pin, hide, rename, cache, and force stop options.", app.label);
+        st.active_hero_is_media = false;
+        let seed = (app.pkg.bytes().fold(0u8, |a, b| a.wrapping_add(b))) % 4;
+        let cache_key = format!("obsidian_{seed}");
+        let hero_img = if let Some(frame) = st.tex_cache.heroes.get(&cache_key) {
+            Image::from_rgba8(frame.to_slint_buffer())
+        } else {
+            let frame = procedural_obsidian_hero(640, 360, seed);
+            let img = Image::from_rgba8(frame.to_slint_buffer());
+            st.tex_cache.heroes.insert(cache_key, frame);
+            img
+        };
+        ui.global::<Store>().set_bg_image(hero_img);
+        st.anim.begin_hero_crossfade();
+    }
+}
+
+fn rebuild_widgets(st: &mut RuntimeState) {
+    let tel = read_system_telemetry();
+    let enabled: Vec<String> = st
+        .cfg
+        .widget_order
+        .iter()
+        .filter(|id| !st.cfg.disabled_widgets.contains(*id))
+        .cloned()
+        .collect();
+    let next_ev = st
+        .cfg
+        .local_events
+        .first()
+        .or_else(|| st.ical_events.first())
+        .map(|e| e.title.as_str())
+        .unwrap_or("");
+    st.widgets = net::dashboard::build_widget_cards(
+        &st.dash_snap,
+        &st.weather_payload.temp,
+        &st.weather_payload.place,
+        &st.weather_payload.desc,
+        tel.ram_used_mb,
+        tel.ram_total_mb,
+        tel.cpu_pct,
+        tel.temp_c,
+        st.fps,
+        st.cfg.notes.len(),
+        next_ev,
+        st.sys.local_hour,
+        st.sys.local_min,
+        &enabled,
+    );
+}
+
+fn sync_all_to_store(ui: &MainWindow, st: &RuntimeState) {
     let store = ui.global::<Store>();
+    let tel = read_system_telemetry();
+
+    store.set_show_onboarding(st.show_onboarding);
+    store.set_setup_step(st.setup_step);
+    store.set_active_tab(st.active_tab as i32);
+    store.set_active_modal(st.active_modal.as_str().into());
+    store.set_focus_zone(st.focus_zone as i32);
+    store.set_focus_idx(st.focus_idx);
+    store.set_top_nav_idx(st.top_nav_idx);
+    store.set_hero_cta_idx(st.hero_cta_idx);
+    store.set_home_cat(st.home_cat.as_str().into());
+    store.set_app_filter(st.app_filter.as_str().into());
+    store.set_modal_focus_idx(st.modal_focus_idx);
+    store.set_cc_focus_idx(st.cc_focus_idx);
+    store.set_cc_show_wifi(st.cc_show_wifi_panel);
+    store.set_cc_show_bt(st.cc_show_bt_panel);
+
+    // Live hardware/state telemetry (ZERO hardcoded values!)
+    store.set_time_text(st.sys.time_text.clone().into());
+    store.set_date_text(st.sys.date_text.clone().into());
+    store.set_resolution_text(st.sys.resolution_label.clone().into());
+    store.set_wifi_status(st.sys.wifi_status.clone().into());
+    store.set_wifi_enabled(st.sys.wifi_enabled);
+    store.set_wifi_connected(st.sys.wifi_connected);
+    store.set_has_ethernet(st.sys.has_ethernet);
+    store.set_bt_enabled(st.sys.bt_enabled);
+    store.set_bt_status(st.sys.bt_status.clone().into());
+    store.set_caffeine_on(st.cfg.caffeine_on || st.sys.caffeine_on);
+    store.set_glass_blur_on(st.cfg.liquid_glass_blur && !st.cfg.low_ram_900mb_mode);
+    store.set_low_ram_mode(st.cfg.low_ram_900mb_mode);
+    store.set_show_fps_hud(st.cfg.show_fps_hud);
+    store.set_fps_value(st.fps);
+    store.set_spring_stiffness(st.cfg.spring_stiffness);
+    store.set_clock_style(st.cfg.clock_style.clone().into());
+    store.set_ram_used_mb(tel.ram_used_mb as i32);
+    store.set_ram_total_mb(tel.ram_total_mb as i32);
+    store.set_ram_pct(tel.ram_pct);
+    store.set_rss_mb(tel.rss_mb as i32);
+    store.set_vol_val(st.sys.volume_val);
+    store.set_vol_max(st.sys.volume_max.max(1));
+    store.set_vol_muted(st.sys.volume_muted);
+    store.set_audio_output(st.sys.audio_output.clone().into());
+    store.set_cc_notice(st.cc_notice.clone().into());
+    store.set_sleep_text(st.sys.sleep_text.clone().into());
+    store.set_version_text(format!("v{}", env!("CARGO_PKG_VERSION")).into());
+
+    // Weather
+    store.set_weather_temp(if st.weather_payload.temp.is_empty() { "--°".into() } else { st.weather_payload.temp.clone().into() });
+    store.set_weather_city(st.weather_payload.place.clone().into());
+    store.set_weather_desc(st.weather_payload.desc.clone().into());
+    store.set_wx_high_low(st.weather_payload.high_low.clone().into());
+
+    // Hero editorial block
+    store.set_hero_title(st.active_hero_title.clone().into());
+    store.set_hero_badge(st.active_hero_badge.clone().into());
+    store.set_hero_meta(st.active_hero_meta.clone().into());
+    store.set_hero_desc(st.active_hero_desc.clone().into());
+    store.set_hero_is_media(st.active_hero_is_media);
+
+    // Adaptive bottom hint bar
+    let hints = st.input_mode.hints();
+    store.set_hint_nav(hints.nav.into());
+    store.set_hint_ok(hints.ok.into());
+    store.set_hint_menu(hints.menu.into());
+    store.set_hint_back(hints.back.into());
+    store.set_hint_control(hints.control.into());
+    store.set_adaptive_hints(st.cfg.adaptive_remote_hints);
+
+    // App models
     let to_item = |a: &AppEntryJson| AppItem {
-        icon: st.icons.get(&a.key).cloned().unwrap_or_default(),
         key: a.key.clone().into(),
         pkg: a.pkg.clone().into(),
         label: a.label.clone().into(),
-        row: a.row,
-        other: a.other,
+        category: a.category.clone().into(),
+        icon: st.icon_images.get(&a.key).cloned().unwrap_or_default(),
+        pinned: a.pinned,
         hidden: a.hidden,
-        special: a.special,
     };
+    let rail: Vec<AppItem> = filter_home_rail(&st.apps, st.home_cat, &st.cfg)
+        .into_iter()
+        .map(to_item)
+        .collect();
+    store.set_home_rail(ModelRc::from(Rc::new(VecModel::from(rail))));
 
-    let dock_apps: Vec<AppItem> = nav::visible_dock_apps(st).into_iter().map(to_item).collect();
-    let all_drawer: Vec<AppItem> = nav::all_drawer_apps(st).into_iter().map(to_item).collect();
-    let other: Vec<AppItem> = st.apps.iter().filter(|a| !a.hidden && a.other).map(to_item).collect();
-    let hidden: Vec<AppItem> = st.apps.iter().filter(|a| a.hidden).map(to_item).collect();
+    let grid: Vec<AppItem> = filter_apps_grid(&st.apps, st.app_filter)
+        .into_iter()
+        .map(to_item)
+        .collect();
+    store.set_apps_grid(ModelRc::from(Rc::new(VecModel::from(grid))));
 
-    store.set_dock_row0(ModelRc::from(Rc::new(VecModel::from(dock_apps))));
-    store.set_dock_row1(ModelRc::from(Rc::new(VecModel::from(Vec::new()))));
-    store.set_dock_row2(ModelRc::from(Rc::new(VecModel::from(Vec::new()))));
-    store.set_all_drawer_apps(ModelRc::from(Rc::new(VecModel::from(all_drawer))));
-    store.set_other_apps(ModelRc::from(Rc::new(VecModel::from(other))));
-    store.set_hidden_apps(ModelRc::from(Rc::new(VecModel::from(hidden))));
+    // Inputs
+    let inp_items: Vec<InputDeviceItem> = st
+        .inputs
+        .iter()
+        .filter(|i| !i.hidden)
+        .map(|i| InputDeviceItem {
+            key: i.key.clone().into(),
+            label: i.label.clone().into(),
+            kind: i.kind.clone().into(),
+            connected: i.connected,
+            signal_spec: i.signal_spec.clone().into(),
+            cec_enabled: i.cec_enabled,
+        })
+        .collect();
+    store.set_tv_inputs(ModelRc::from(Rc::new(VecModel::from(inp_items))));
+
+    // Widgets
+    let w_items: Vec<WidgetCard> = st
+        .widgets
+        .iter()
+        .map(|w| WidgetCard {
+            id: w.id.clone().into(),
+            header: w.header.clone().into(),
+            badge: w.badge.clone().into(),
+            title: w.title.clone().into(),
+            line1: w.line1.clone().into(),
+            line2: w.line2.clone().into(),
+            accent: models::parse_hex_color(&w.accent, 0xD71921),
+        })
+        .collect();
+    store.set_widgets(ModelRc::from(Rc::new(VecModel::from(w_items))));
+
+    // Profiles
+    let p_items: Vec<ProfileItem> = st
+        .cfg
+        .profiles
+        .iter()
+        .map(|p| ProfileItem {
+            id: p.id.clone().into(),
+            name: p.name.clone().into(),
+            glyph: p.glyph.clone().into(),
+            locked: p.is_locked(),
+            active: st.cfg.active_profile_id == p.id,
+        })
+        .collect();
+    store.set_profiles(ModelRc::from(Rc::new(VecModel::from(p_items))));
+
+    // Control center lists
+    let w_nets: Vec<WifiNetItem> = st
+        .wifi_nets
+        .iter()
+        .map(|n| WifiNetItem {
+            ssid: n.ssid.clone().into(),
+            security: n.security.clone().into(),
+            connected: n.connected,
+            saved: n.saved,
+            secured: n.secured,
+            bars: n.bars,
+        })
+        .collect();
+    store.set_wifi_nets(ModelRc::from(Rc::new(VecModel::from(w_nets))));
+
+    let b_devs: Vec<BtDeviceItem> = st
+        .bt_devices
+        .iter()
+        .map(|b| BtDeviceItem {
+            address: b.address.clone().into(),
+            name: b.name.clone().into(),
+            status: b.status.clone().into(),
+            kind: b.kind.clone().into(),
+            paired: b.paired,
+            connected: b.connected,
+        })
+        .collect();
+    store.set_bt_devices(ModelRc::from(Rc::new(VecModel::from(b_devs))));
+
+    // Search
+    store.set_search_query(st.search.query.clone().into());
+    store.set_search_quick_title(st.search.quick_title.clone().into());
+    store.set_search_quick_meta(st.search.quick_meta.clone().into());
+    store.set_search_quick_body(st.search.quick_body.clone().into());
+    store.set_search_quick_action(st.search.quick_action_label.clone().into());
+    let s_titles: Vec<SearchTitleItem> = st
+        .search
+        .titles
+        .iter()
+        .map(|t| {
+            let off = t.offers.first();
+            SearchTitleItem {
+                title: t.title.clone().into(),
+                kind: t.kind.clone().into(),
+                year: t.year.clone().into(),
+                rating: t.rating.clone().into(),
+                badge: off.map(|o| o.service.to_uppercase()).unwrap_or_default().into(),
+                offer_pkg: off.map(|o| o.pkg.clone()).unwrap_or_default().into(),
+                offer_link: off.map(|o| o.deeplink.clone()).unwrap_or_default().into(),
+            }
+        })
+        .collect();
+    store.set_search_titles(ModelRc::from(Rc::new(VecModel::from(s_titles))));
+
+    // App context menu state
+    store.set_menu_app_label(st.menu_app_label.clone().into());
+    store.set_menu_app_pinned(st.menu_app_pinned);
+    store.set_menu_app_hidden(st.menu_app_hidden);
+
+    // Detail modal
+    store.set_detail_title(st.detail.title.clone().into());
+    let d_rows: Vec<DetailRow> = st
+        .detail
+        .rows
+        .iter()
+        .map(|r| DetailRow {
+            title: r.title.clone().into(),
+            sub: r.sub.clone().into(),
+            tag: r.tag.clone().into(),
+            action: r.action.clone().into(),
+        })
+        .collect();
+    store.set_detail_rows(ModelRc::from(Rc::new(VecModel::from(d_rows))));
+}
+
+fn handle_voice_command(st: &mut RuntimeState, text: &str) {
+    match net::qa::parse_intent(text) {
+        net::qa::VoiceIntent::OpenScreen(s) => match s.as_str() {
+            "control_center" => open_modal(st, Modal::ControlCenter, &send_to_java),
+            "settings" => switch_tab(st, NavTab::Settings),
+            "inputs" => switch_tab(st, NavTab::Inputs),
+            "widgets" => switch_tab(st, NavTab::Widgets),
+            _ => {}
+        },
+        net::qa::VoiceIntent::LaunchQuery(q) => {
+            if let Some(a) = st.apps.iter().find(|a| a.label.to_ascii_lowercase().contains(&q)).cloned() {
+                guarded_launch_app(st, &a.key, "voice_command", &send_to_java);
+            }
+        }
+        net::qa::VoiceIntent::SearchMedia(q) => {
+            open_modal(st, Modal::Search, &send_to_java);
+            run_search_async(st, q);
+        }
+        net::qa::VoiceIntent::CleanRam => send_to_java("cc_clean_ram", "", ""),
+        net::qa::VoiceIntent::Mute => send_to_java("cc_vol_mute", "", ""),
+        net::qa::VoiceIntent::VolumeUp => {
+            send_to_java("cc_vol_set", &(st.sys.volume_val + 1).to_string(), "");
+            st.anim.trigger_volume_osd();
+        }
+        net::qa::VoiceIntent::VolumeDown => {
+            send_to_java("cc_vol_set", &(st.sys.volume_val - 1).max(0).to_string(), "");
+            st.anim.trigger_volume_osd();
+        }
+        net::qa::VoiceIntent::ToggleWifi => send_to_java("cc_wifi_toggle", "", ""),
+        net::qa::VoiceIntent::ToggleBluetooth => send_to_java("cc_bt_toggle", "", ""),
+        net::qa::VoiceIntent::SleepTv => send_to_java("cc_power_off", "", ""),
+        net::qa::VoiceIntent::AnswerText(ans) => {
+            send_to_java("tts_speak", &ans, "");
+            st.search.quick_title = text.into();
+            st.search.quick_body = ans;
+            open_modal(st, Modal::Search, &send_to_java);
+        }
+        net::qa::VoiceIntent::AskWeb(q) => {
+            open_modal(st, Modal::Search, &send_to_java);
+            run_search_async(st, q);
+        }
+    }
+}
+
+pub fn refresh_weather_async(st: &RuntimeState) {
+    let manual = st.cfg.weather_manual;
+    let lat = st.cfg.weather_lat;
+    let lon = st.cfg.weather_lon;
+    let city = st.cfg.weather_city.clone();
+    let cc = st.cfg.weather_country.clone();
+    net::NET_POOL.spawn(move || {
+        let res = if manual && (lat != 0.0 || lon != 0.0) {
+            net::weather::fetch_forecast(lat, lon, &city, &cc)
+        } else {
+            net::weather::geolocate_ip().and_then(|p| net::weather::fetch_forecast(p.lat, p.lon, &p.name, &p.country_code))
+        };
+        if let Ok(wc) = res {
+            post_ui(UiEvent::WeatherFetched(wc));
+        }
+    });
+}
+
+pub fn refresh_dashboard_async(st: &RuntimeState) {
+    let lat = if st.cfg.weather_lat != 0.0 { st.cfg.weather_lat } else { 19.076 };
+    let lon = if st.cfg.weather_lon != 0.0 { st.cfg.weather_lon } else { 72.8777 };
+    let city = st.cfg.weather_city.clone();
+    let method = st.cfg.prayer_method;
+    let league = st.cfg.football_league.clone();
+    let news_cc = st.cfg.news_country.clone();
+    net::NET_POOL.spawn(move || {
+        let snap = net::dashboard::DashboardSnapshot {
+            prayer: net::dashboard::fetch_prayer_times(lat, lon, method, &city).unwrap_or_default(),
+            football: net::dashboard::fetch_football(&league),
+            cricket: net::dashboard::fetch_cricket(),
+            news: net::dashboard::fetch_news_rss(&news_cc),
+            top_media: net::dashboard::fetch_top_media(),
+            releases: Vec::new(),
+            cinemas: Vec::new(),
+        };
+        post_ui(UiEvent::DashboardFetched(snap));
+    });
+}
+
+pub fn run_search_async(st: &RuntimeState, query: String) {
+    let cc = st.cfg.news_country.clone();
+    let lang = st.cfg.language.clone();
+    net::NET_POOL.spawn(move || {
+        let titles = net::search::search_titles(&query, &cc, &lang);
+        let quick = net::qa::answer_question(&query);
+        post_ui(UiEvent::SearchFetched(query, titles, quick));
+    });
+}
+
+pub fn probe_adb_async(_st: &RuntimeState) {
+    net::NET_POOL.spawn(|| {
+        let s = adb::status(adb::DEFAULT_ADB_PORT);
+        post_ui(UiEvent::AdbResult(s.connected, s.label));
+    });
+}
+
+pub fn run_adb_grant_perms(st: &RuntimeState) {
+    let dir = st.files_dir.clone();
+    let pkg = if st.sys.package_name.is_empty() {
+        "com.eadxmz.ferrodeck".into()
+    } else {
+        st.sys.package_name.clone()
+    };
+    net::NET_POOL.spawn(move || match adb::grant_launcher_permissions(&dir, &pkg) {
+        Ok(m) => post_ui(UiEvent::Toast(m)),
+        Err(e) => post_ui(UiEvent::Toast(e)),
+    });
+}
+
+pub fn run_adb_set_default_home(st: &RuntimeState, send_java: &dyn Fn(&str, &str, &str)) {
+    if st.adb_connected {
+        let dir = st.files_dir.clone();
+        let pkg = if st.sys.package_name.is_empty() {
+            "com.eadxmz.ferrodeck".into()
+        } else {
+            st.sys.package_name.clone()
+        };
+        net::NET_POOL.spawn(move || match adb::set_default_home(&dir, &pkg) {
+            Ok(m) => post_ui(UiEvent::Toast(m)),
+            Err(e) => post_ui(UiEvent::Toast(e)),
+        });
+    } else {
+        send_java("open_home_picker", "", "");
+    }
+}
+
+pub fn run_debloat_async(st: &RuntimeState) {
+    let dir = st.files_dir.clone();
+    net::NET_POOL.spawn(move || match debloater::run_safe_debloat(&dir) {
+        Ok((dis, msg)) => post_ui(UiEvent::DebloatResult(dis, msg)),
+        Err(e) => post_ui(UiEvent::Toast(e)),
+    });
+}
+
+pub fn toggle_debloat_pkg_async(st: &RuntimeState, pkg: String, disable: bool) {
+    let dir = st.files_dir.clone();
+    net::NET_POOL.spawn(move || match debloater::toggle_package(&dir, &pkg, disable) {
+        Ok(_) => post_ui(UiEvent::Toast(format!("{} {pkg}", if disable { "Disabled" } else { "Enabled" }))),
+        Err(e) => post_ui(UiEvent::Toast(e)),
+    });
+}
+
+pub fn run_adguard_async(st: &RuntimeState, enable: bool) {
+    let dir = st.files_dir.clone();
+    net::NET_POOL.spawn(move || match debloater::set_adguard_dns(&dir, enable) {
+        Ok(m) => post_ui(UiEvent::Toast(m)),
+        Err(e) => post_ui(UiEvent::Toast(e)),
+    });
+}
+
+pub fn check_updates_async(_st: &RuntimeState) {
+    let cur = env!("CARGO_PKG_VERSION").to_string();
+    net::NET_POOL.spawn(move || {
+        post_ui(UiEvent::UpdateFetched(net::updater::check_latest(&cur)));
+    });
+}
+
+pub fn install_update_async(st: &RuntimeState) {
+    if st.latest_update_url.is_empty() {
+        check_updates_async(st);
+        return;
+    }
+    let url = st.latest_update_url.clone();
+    let ver = st.latest_update_ver.clone();
+    let dest = st.files_dir.join("updates");
+    net::NET_POOL.spawn(move || match net::updater::download_apk(&url, &dest, &ver) {
+        Ok(path) => send_to_java("install_apk", &path.to_string_lossy(), ""),
+        Err(e) => post_ui(UiEvent::Toast(e)),
+    });
+}
+
+fn fetch_ical_async(url: &str) {
+    let u = url.to_string();
+    net::NET_POOL.spawn(move || {
+        if let Ok(raw) = net::http_get_text(&u) {
+            let evs = state::calendar_notes::parse_ics(&raw, 20);
+            post_ui(UiEvent::IcalFetched(evs));
+        }
+    });
 }

@@ -102,15 +102,6 @@
             android:theme="@style/HomeTheme" />
 
         <activity
-            android:name=".SearchOverlayActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|locale|layoutDirection"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleTop"
-            android:theme="@android:style/Theme.Translucent.NoTitleBar.Fullscreen"
-            android:windowSoftInputMode="adjustNothing" />
-
-        <activity
             android:name=".present.PresentationActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|uiMode|keyboard|keyboardHidden|navigation|locale|layoutDirection"
             android:excludeFromRecents="false"

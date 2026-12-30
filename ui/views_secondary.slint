@@ -1,0 +1,367 @@
+import { Theme, Store, WidgetCard, SettingRowItem } from "theme.slint";
+import { ObsidianGlassCard, RoundedPill, CircularIconBtn, NothingToggle, DottedSlider, ObsidianIcon } from "components.slint";
+
+// WIDGETS VIEW: Modular Nothing OS bento grid preserving all 11 widgets + circular RAM Health & red CLEAN RAM button
+export component WidgetsView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.bg-base;
+
+    private property <length> grid-w: max(360px, root.width - 72px);
+    private property <length> col-w: root.grid-w / 3.0;
+    private property <length> card-w: root.col-w - 12px;
+    private property <length> card-h: 118px;
+    private property <length> row-h: root.card-h + 12px;
+    private property <int> rows-n: max(1, floor((Store.widgets.length + 2) / 3.0));
+
+    VerticalLayout {
+        padding-left: 36px;
+        padding-right: 36px;
+        padding-top: 78px;
+        padding-bottom: 46px;
+        spacing: 16px;
+
+        // Top summary row with System & RAM Health ring + red circular CLEAN RAM button
+        HorizontalLayout {
+            alignment: space-between;
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: "WIDGETS & TELEMETRY";
+                    font-family: Theme.font-dot;
+                    font-size: 22px;
+                    color: #FFFFFF;
+                }
+                Text {
+                    text: "RAM \{Store.ram-used-mb} MB / \{Store.ram-total-mb} MB (\{Store.ram-pct}%) · RSS \{Store.rss-mb} MB";
+                    font-family: Theme.font-sans;
+                    font-size: 12px;
+                    color: Theme.text-secondary;
+                }
+            }
+
+            HorizontalLayout {
+                spacing: 10px;
+                alignment: center;
+                // Circular dot-matrix RAM indicator
+                Rectangle {
+                    width: 44px;
+                    height: 44px;
+                    border-radius: 22px;
+                    background: Theme.glass-surface;
+                    border-width: 2px;
+                    border-color: Store.ram-pct > 82 ? Theme.nothing-red : Theme.status-green;
+                    Text {
+                        text: "\{Store.ram-pct}%";
+                        font-family: Theme.font-dot;
+                        font-size: 10px;
+                        color: #FFFFFF;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                }
+                CircularIconBtn {
+                    diameter: 44px;
+                    icon-name: "ram";
+                    active-red: true;
+                    clicked => { Store.dispatch("cc_clean_ram", "", ""); }
+                }
+            }
+        }
+
+        // 3-column Bento Grid for all 11 widgets
+        w-flick := Flickable {
+            vertical-stretch: 1;
+            width: root.grid-w;
+            interactive: true;
+            content-width: root.grid-w;
+            content-height: max(self.height, root.rows-n * root.row-h + 12px);
+
+            Rectangle {
+                width: root.grid-w;
+                height: max(w-flick.height, root.rows-n * root.row-h + 12px);
+
+                for w[i] in Store.widgets : ObsidianGlassCard {
+                    x: mod(i, 3) * root.col-w;
+                    y: floor(i / 3.0) * root.row-h;
+                    width: root.card-w;
+                    height: root.card-h;
+                    focused: Store.focus-zone == 3 && Store.focus-idx == i;
+
+                    TouchArea {
+                        clicked => { Store.dispatch("open_widget", w.id, ""); }
+                        changed has-hover => {
+                            if (self.has-hover) { Store.dispatch("hover_tile", "\{i}", ""); }
+                        }
+                    }
+
+                    VerticalLayout {
+                        padding: 16px;
+                        spacing: 6px;
+
+                        HorizontalLayout {
+                            alignment: space-between;
+                            Text {
+                                text: w.header;
+                                font-family: Theme.font-dot;
+                                font-size: 10.5px;
+                                color: Theme.text-secondary;
+                                overflow: elide;
+                            }
+                            if w.badge != "" : Rectangle {
+                                height: 20px;
+                                border-radius: 10px;
+                                background: w.badge == "LIVE" ? Theme.nothing-red : #FFFFFF18;
+                                HorizontalLayout {
+                                    padding-left: 8px;
+                                    padding-right: 8px;
+                                    Text {
+                                        text: w.badge;
+                                        font-family: Theme.font-dot;
+                                        font-size: 9px;
+                                        color: #FFFFFF;
+                                        vertical-alignment: center;
+                                    }
+                                }
+                            }
+                        }
+
+                        Text {
+                            text: w.title;
+                            font-family: Theme.font-display;
+                            font-weight: 700;
+                            font-size: 17px;
+                            color: #FFFFFF;
+                            overflow: elide;
+                        }
+                        if w.line1 != "" : Text {
+                            text: w.line1;
+                            font-family: Theme.font-sans;
+                            font-size: 11.5px;
+                            color: Theme.text-secondary;
+                            overflow: elide;
+                        }
+                        if w.line2 != "" : Text {
+                            text: w.line2;
+                            font-family: Theme.font-sans;
+                            font-size: 10.5px;
+                            color: Theme.text-muted;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// SETTINGS VIEW: Two-pane layout matching mockup (rounded pill list left + obsidian cards right)
+export component SettingsView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.bg-base;
+
+    HorizontalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        padding-top: 76px;
+        padding-bottom: 46px;
+        spacing: 18px;
+
+        // Left category sidebar
+        ObsidianGlassCard {
+            width: clamp(root.width * 0.24, 210px, 260px);
+            corner-radius: 22px;
+
+            VerticalLayout {
+                padding: 18px;
+                spacing: 8px;
+
+                Text {
+                    text: "SETTINGS";
+                    font-family: Theme.font-dot;
+                    font-size: 20px;
+                    color: #FFFFFF;
+                }
+                Text {
+                    text: "SYSTEM & INTERFACE";
+                    font-family: Theme.font-sans;
+                    font-size: 10px;
+                    letter-spacing: 0.8px;
+                    color: Theme.text-muted;
+                }
+
+                Rectangle { height: 6px; }
+
+                for cat[i] in Store.settings-cats : Rectangle {
+                    height: 36px;
+                    border-radius: 18px;
+                    background: Store.settings-cat-idx == i ? Theme.focus-white : #00000000;
+                    border-width: (!Store.settings-in-rows && Store.settings-cat-idx == i) ? 2px : 0px;
+                    border-color: Theme.focus-white;
+
+                    TouchArea {
+                        clicked => { Store.dispatch("settings_select_cat", "\{i}", ""); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 14px;
+                        padding-right: 14px;
+                        alignment: start;
+                        Text {
+                            text: cat;
+                            font-family: Theme.font-sans;
+                            font-weight: Store.settings-cat-idx == i ? 700 : 500;
+                            font-size: 12.5px;
+                            color: Store.settings-cat-idx == i ? Theme.focus-ink : Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Right settings pane
+        ObsidianGlassCard {
+            horizontal-stretch: 1;
+            corner-radius: 22px;
+
+            VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+
+                HorizontalLayout {
+                    alignment: space-between;
+                    VerticalLayout {
+                        spacing: 2px;
+                        Text {
+                            text: Store.settings-cats[Store.settings-cat-idx];
+                            font-family: Theme.font-dot;
+                            font-size: 22px;
+                            color: #FFFFFF;
+                        }
+                        Text {
+                            text: "Renderer: Rust + Slint · \{Store.fps-value} FPS · \{Store.version-text}";
+                            font-family: Theme.font-sans;
+                            font-size: 11px;
+                            color: Theme.text-muted;
+                        }
+                    }
+
+                    // Live RAM status pill
+                    Rectangle {
+                        height: 30px;
+                        border-radius: 15px;
+                        background: Theme.glass-card;
+                        border-width: 1px;
+                        border-color: Theme.glass-border;
+                        HorizontalLayout {
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 7px;
+                            Rectangle {
+                                width: 7px;
+                                height: 7px;
+                                y: 11.5px;
+                                border-radius: 3.5px;
+                                background: Store.ram-pct > 82 ? Theme.nothing-red : Theme.status-green;
+                            }
+                            Text {
+                                text: "RAM Usage: \{Store.ram-used-mb} MB / \{Store.ram-total-mb} MB (\{Store.ram-pct}%)";
+                                font-family: Theme.font-sans;
+                                font-size: 11px;
+                                color: Theme.text-primary;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
+                }
+
+                s-flick := Flickable {
+                    vertical-stretch: 1;
+                    interactive: true;
+                    content-width: self.width;
+                    content-height: max(self.height, Store.settings-rows.length * 64px);
+
+                    VerticalLayout {
+                        width: s-flick.width;
+                        spacing: 10px;
+
+                        for row[i] in Store.settings-rows : Rectangle {
+                            height: 56px;
+                            border-radius: 14px;
+                            background: Theme.glass-card;
+                            border-width: (Store.settings-in-rows && Store.settings-row-idx == i) ? 2px : 1px;
+                            border-color: (Store.settings-in-rows && Store.settings-row-idx == i) ? #FFFFFF : Theme.glass-border;
+
+                            TouchArea {
+                                clicked => { Store.dispatch("settings_row_click", row.key, "\{i}"); }
+                            }
+
+                            HorizontalLayout {
+                                padding-left: 18px;
+                                padding-right: 18px;
+                                spacing: 14px;
+                                alignment: space-between;
+
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    alignment: center;
+                                    spacing: 2px;
+                                    Text {
+                                        text: row.title;
+                                        font-family: Theme.font-sans;
+                                        font-weight: 600;
+                                        font-size: 13.5px;
+                                        color: Theme.text-primary;
+                                        overflow: elide;
+                                    }
+                                    if row.subtitle != "" : Text {
+                                        text: row.subtitle;
+                                        font-family: Theme.font-sans;
+                                        font-size: 11px;
+                                        color: Theme.text-muted;
+                                        overflow: elide;
+                                    }
+                                }
+
+                                if row.kind == "toggle" : NothingToggle {
+                                    y: 16px;
+                                    on: row.toggled;
+                                    toggled => { Store.dispatch("settings_row_click", row.key, "\{i}"); }
+                                }
+                                if row.kind == "slider" : DottedSlider {
+                                    width: 220px;
+                                    y: 8px;
+                                    show-label: false;
+                                    value: round(Store.spring-stiffness);
+                                    max-value: 420;
+                                    step-changed(v) => { Store.dispatch("set_spring_stiffness", "\{v}", ""); }
+                                }
+                                if row.kind == "segmented" : HorizontalLayout {
+                                    height: 32px;
+                                    spacing: 6px;
+                                    y: 12px;
+                                    for st-id in ["dot-matrix", "minimal", "compact"] : RoundedPill {
+                                        compact: true;
+                                        label: st-id == "dot-matrix" ? "Dot-Matrix"
+                                             : st-id == "minimal" ? "Minimal" : "Compact";
+                                        active: Store.clock-style == st-id;
+                                        clicked => { Store.dispatch("set_clock_style", st-id, ""); }
+                                    }
+                                }
+                                if row.kind == "action" || row.kind == "info" : Text {
+                                    text: row.value;
+                                    font-family: Theme.font-dot;
+                                    font-size: 11.5px;
+                                    color: row.toggled ? Theme.nothing-red : Theme.text-secondary;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

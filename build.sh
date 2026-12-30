@@ -76,7 +76,7 @@ fi
 "$BT/aapt2" compile --dir res -o build/res.zip
 "$BT/aapt2" link -o build/linked.apk -I "$JAR" --manifest AndroidManifest.xml \
     -A assets --java build/gen --min-sdk-version 26 --target-sdk-version 34 \
-    --version-code "${VERSION_CODE:-23}" --version-name "${VERSION_NAME:-2.3.0}" build/res.zip
+    --version-code "${VERSION_CODE:-30}" --version-name "${VERSION_NAME:-3.0.0}" build/res.zip
 
 find res -type f -name 'provider_*' | while read -r f; do
     base="$(basename "$f")"

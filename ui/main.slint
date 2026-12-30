@@ -1,8 +1,8 @@
 import { Theme, Store } from "theme.slint";
-import { HomeScreen, VoiceListeningPill } from "home.slint";
-import { ControlCenterOverlay } from "control_center.slint";
-import { OtherAppsModal, AppMenuModal, SearchModal, WeatherModal, UtilityModals } from "modals.slint";
-import { SettingsModal, SetupWizardModal } from "settings_and_setup.slint";
+import { TopNavBar, AdaptiveHintBar, FloatingVolumeOsd } from "shell.slint";
+import { SetupWizard, HomeView, AppsView, InputsView } from "views_primary.slint";
+import { WidgetsView, SettingsView } from "views_secondary.slint";
+import { ControlCenterDrawer, SearchOverlay, ProfilesOverlay, AppContextMenu, DetailModal } from "overlays.slint";
 
 export { Store }
 
@@ -12,46 +12,71 @@ export component MainWindow inherits Window {
     full-screen: true;
     background: Theme.bg-base;
 
-    // Base Apple tvOS Home Screen (Depth Scenes + Clock + Dock + Hover-to-Row Widgets)
-    HomeScreen {
+    // P1 CONDITIONAL UNMOUNTING: While onboarding is active, do NOT mount or render
+    // the Home shell or app grid in the active Slint tree at all!
+    if Store.show-onboarding : SetupWizard {
         width: 100%;
         height: 100%;
     }
 
-    // Floating Modal Screens & Drawers
-    if Store.screen == "other_apps" : OtherAppsModal { }
-    if Store.screen == "app_menu" : AppMenuModal { }
-    if Store.screen == "search" : SearchModal { }
-    if Store.screen == "weather" : WeatherModal { }
-    if Store.screen == "detail" || Store.screen == "recents" || Store.screen == "inputs" || Store.screen == "profiles" : UtilityModals { }
-    if Store.screen == "control_center" : ControlCenterOverlay { }
-    if Store.screen == "settings" : SettingsModal { }
-    if Store.screen == "setup" || !Store.setup-done : SetupWizardModal { }
+    if !Store.show-onboarding : Rectangle {
+        width: 100%;
+        height: 100%;
+        background: Theme.bg-base;
 
-    // Inline Voice HUD when an overlay is open (never covers bottom dock)
-    if Store.voice-visible && Store.screen != "home" : VoiceListeningPill {
-        x: max(20px, parent.width - self.width - 140px);
-        y: 14px;
+        // Active Tab View
+        if Store.active-tab == 0 : HomeView { width: 100%; height: 100%; }
+        if Store.active-tab == 1 : AppsView { width: 100%; height: 100%; }
+        if Store.active-tab == 2 : InputsView { width: 100%; height: 100%; }
+        if Store.active-tab == 3 : WidgetsView { width: 100%; height: 100%; }
+        if Store.active-tab == 4 : SettingsView { width: 100%; height: 100%; }
+
+        // Persistent Unified Top Nav Bar (same horizontal focus ring: 0..4 tabs + 5..7 icons)
+        TopNavBar {
+            x: 0;
+            y: 0;
+        }
+
+        // Persistent Adaptive Input Hint Bar
+        AdaptiveHintBar {
+            x: 0;
+            y: parent.height - self.height;
+        }
+
+        // Floating 2.0s Top-Right Volume OSD
+        FloatingVolumeOsd {
+            x: parent.width - self.width - 32px;
+            y: 74px + (1.0 - Store.anim-vol-osd-t) * -10px;
+        }
+
+        // Strictly isolated Overlays (full-screen blocking TouchArea + FocusScope)
+        if Store.active-modal == "control_center" || Store.anim-drawer-dim > 0.01 : ControlCenterDrawer { }
+        if Store.active-modal == "search" : SearchOverlay { }
+        if Store.active-modal == "profiles" : ProfilesOverlay { }
+        if Store.active-modal == "app_menu" : AppContextMenu { }
+        if Store.active-modal == "detail" || Store.active-modal == "weather" || Store.active-modal == "recents" : DetailModal { }
     }
 
     // Non-blocking Toast Pill
     if Store.toast-text != "" : Rectangle {
         x: (parent.width - self.width) / 2;
-        y: 54px;
-        width: min(400px, parent.width - 48px);
+        y: 68px;
         height: 34px;
         border-radius: 17px;
-        background: #141822eb;
+        background: Theme.glass-surface-low;
         border-width: 1px;
-        border-color: #ffffff40;
-        Text {
-            text: Store.toast-text;
-            font-family: Theme.font-regular;
-            font-weight: 600;
-            font-size: 12.5px;
-            color: #ffffff;
-            horizontal-alignment: center;
-            vertical-alignment: center;
+        border-color: Theme.glass-border-strong;
+        HorizontalLayout {
+            padding-left: 16px;
+            padding-right: 16px;
+            Text {
+                text: Store.toast-text;
+                font-family: Theme.font-sans;
+                font-weight: 600;
+                font-size: 12px;
+                color: #FFFFFF;
+                vertical-alignment: center;
+            }
         }
     }
 }

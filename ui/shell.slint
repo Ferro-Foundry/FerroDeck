@@ -1,0 +1,166 @@
+import { Theme, Store } from "theme.slint";
+import { CircularIconBtn, DottedSlider, ObsidianIcon } from "components.slint";
+
+export component TopNavBar inherits Rectangle {
+    height: 62px;
+    width: 100%;
+
+    HorizontalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        alignment: space-between;
+
+        // Top-left dot-matrix brand + live telemetry line (ZERO hardcoded metadata!)
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text {
+                text: "FERRODECK";
+                font-family: Theme.font-dot;
+                font-size: 20px;
+                letter-spacing: 1.5px;
+                color: Theme.text-primary;
+            }
+            Text {
+                text: "\{Store.time-text} · \{Store.weather-temp} · \{Store.resolution-text} · \{Store.wifi-status}";
+                font-family: Theme.font-sans;
+                font-size: 10.5px;
+                letter-spacing: 0.5px;
+                color: Theme.text-secondary;
+                overflow: elide;
+            }
+        }
+
+        // Top-center smoked obsidian nav pill (HOME | APPS | INPUTS | WIDGETS | SETTINGS)
+        Rectangle {
+            height: 44px;
+            y: 9px;
+            border-radius: 22px;
+            background: Store.low-ram-mode ? Theme.glass-surface-low : Theme.glass-surface;
+            border-width: 1px;
+            border-color: Theme.glass-border-strong;
+
+            HorizontalLayout {
+                padding: 4px;
+                spacing: 4px;
+                alignment: center;
+
+                for tab-label[i] in ["HOME", "APPS", "INPUTS", "WIDGETS", "SETTINGS"] : Rectangle {
+                    height: 36px;
+                    min-width: 78px;
+                    border-radius: 18px;
+                    background: (Store.active-tab == i || (Store.focus-zone == 0 && Store.top-nav-idx == i))
+                        ? Theme.focus-white
+                        : #00000000;
+                    border-width: (Store.focus-zone == 0 && Store.top-nav-idx == i) ? 2px : 0px;
+                    border-color: Theme.focus-white;
+
+                    TouchArea {
+                        clicked => { Store.dispatch("switch_tab", "\{i}", ""); }
+                    }
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 16px;
+                        alignment: center;
+                        Text {
+                            text: tab-label;
+                            font-family: Theme.font-sans;
+                            font-weight: Store.active-tab == i ? 700 : 500;
+                            font-size: 11.5px;
+                            letter-spacing: 0.8px;
+                            color: (Store.active-tab == i || (Store.focus-zone == 0 && Store.top-nav-idx == i))
+                                ? Theme.focus-ink
+                                : Theme.text-secondary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Top-right circular buttons on the exact same horizontal focus ring (indices 5, 6, 7)
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: center;
+            CircularIconBtn {
+                y: 11px;
+                diameter: 40px;
+                icon-name: "search";
+                active: Store.active-modal == "search";
+                focused: Store.focus-zone == 0 && Store.top-nav-idx == 5;
+                clicked => { Store.dispatch("open_search", "", ""); }
+            }
+            CircularIconBtn {
+                y: 11px;
+                diameter: 40px;
+                icon-name: "mic";
+                active-red: Store.voice-listening;
+                focused: Store.focus-zone == 0 && Store.top-nav-idx == 6;
+                clicked => { Store.dispatch("open_voice", "", ""); }
+            }
+            CircularIconBtn {
+                y: 11px;
+                diameter: 40px;
+                icon-name: "person";
+                show-red-dot: true;
+                active: Store.active-modal == "profiles";
+                focused: Store.focus-zone == 0 && Store.top-nav-idx == 7;
+                clicked => { Store.dispatch("open_profiles", "", ""); }
+            }
+        }
+    }
+}
+
+export component AdaptiveHintBar inherits Rectangle {
+    height: 36px;
+    width: 100%;
+    background: #08090BE0;
+
+    HorizontalLayout {
+        padding-left: 32px;
+        padding-right: 32px;
+        spacing: 22px;
+        alignment: start;
+
+        for hint in [
+            Store.hint-nav,
+            Store.hint-ok,
+            Store.hint-menu,
+            Store.hint-back,
+            Store.hint-control
+        ] : Text {
+            text: hint;
+            font-family: Theme.font-sans;
+            font-size: 11px;
+            color: Theme.text-secondary;
+            vertical-alignment: center;
+        }
+
+        Rectangle { horizontal-stretch: 1; }
+
+        if Store.show-fps-hud : Text {
+            text: "\{Store.fps-value} FPS · \{Store.rss-mb} MB RSS";
+            font-family: Theme.font-dot;
+            font-size: 11px;
+            color: Theme.status-green;
+            vertical-alignment: center;
+        }
+    }
+}
+
+// Floating 2.0s top-right Volume OSD (replaces any inline volume slider on Home hero!)
+export component FloatingVolumeOsd inherits Rectangle {
+    visible: Store.anim-vol-osd-t > 0.01;
+    opacity: Store.anim-vol-osd-t;
+    width: 280px;
+    height: 44px;
+
+    DottedSlider {
+        width: 100%;
+        height: 100%;
+        label: Store.vol-muted ? "Muted" : "Volume";
+        value: Store.vol-val;
+        max-value: Store.vol-max;
+        step-changed(v) => { Store.dispatch("cc_vol_set", "\{v}", ""); }
+    }
+}

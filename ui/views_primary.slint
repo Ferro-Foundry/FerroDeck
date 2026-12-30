@@ -1,0 +1,557 @@
+import { Theme, Store, AppItem, InputDeviceItem } from "theme.slint";
+import { ObsidianGlassCard, RoundedPill, ObsidianIcon, AppTileCard } from "components.slint";
+
+// Standalone Onboarding / Setup Wizard (P1: Home shell is COMPLETELY unmounted while active)
+export component SetupWizard inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.bg-base;
+
+    // P1: Full-screen blocking TouchArea + FocusScope consuming all stray pointer/key events
+    TouchArea { width: 100%; height: 100%; }
+    wizard-scope := FocusScope {
+        width: 100%;
+        height: 100%;
+        init => { self.focus(); }
+        key-pressed(ev) => {
+            if (ev.text == Key.Return) {
+                Store.dispatch("setup_next", "", "");
+                accept
+            } else if (ev.text == Key.LeftArrow) {
+                Store.dispatch("setup_back", "", "");
+                accept
+            } else if (ev.text == Key.RightArrow) {
+                Store.dispatch("setup_next", "", "");
+                accept
+            } else {
+                accept
+            }
+        }
+    }
+
+    // Subtle atmospheric obsidian vignette
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(135deg, #0B0D10 0%, #14161A 55%, #08090B 100%);
+    }
+
+    ObsidianGlassCard {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: min(640px, parent.width - 64px);
+        height: min(380px, parent.height - 64px);
+        corner-radius: 24px;
+
+        VerticalLayout {
+            padding: 32px;
+            spacing: 18px;
+            alignment: space-between;
+
+            VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    Rectangle {
+                        width: 8px;
+                        height: 8px;
+                        y: 4px;
+                        border-radius: 4px;
+                        background: Theme.nothing-red;
+                    }
+                    Text {
+                        text: "SETUP · STEP \{Store.setup-step + 1} OF 4";
+                        font-family: Theme.font-dot;
+                        font-size: 12px;
+                        color: Theme.text-secondary;
+                    }
+                }
+                Text {
+                    text: Store.setup-step == 0 ? "FERRODECK"
+                        : Store.setup-step == 1 ? "LOW-RAM ENGINE"
+                        : Store.setup-step == 2 ? "REMOTE & INPUTS"
+                        : "READY TO LAUNCH";
+                    font-family: Theme.font-dot;
+                    font-size: 30px;
+                    color: Theme.text-primary;
+                }
+                Text {
+                    text: Store.setup-step == 0 ? "Industrial Obsidian launcher built in Rust + Slint for Android TV & 900 MB RAM set-top boxes."
+                        : Store.setup-step == 1 ? "Low-RAM 900MB Mode is enabled by default: 720p RGB565 heroes, 160px icons, zero per-frame blur shaders, and 0% idle CPU."
+                        : Store.setup-step == 2 ? "Auto-adapts hints between TV Remote, Xbox / PlayStation gamepads, and Keyboard + Mouse with zero focus traps."
+                        : "Press Continue to mount Home and focus your first app tile.";
+                    font-family: Theme.font-sans;
+                    font-size: 14px;
+                    color: Theme.text-secondary;
+                    wrap: word-wrap;
+                }
+            }
+
+            // Progress dots
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: start;
+                for s in 4 : Rectangle {
+                    width: s == Store.setup-step ? 24px : 8px;
+                    height: 8px;
+                    border-radius: 4px;
+                    background: s == Store.setup-step ? Theme.nothing-red : #FFFFFF2E;
+                }
+            }
+
+            HorizontalLayout {
+                alignment: space-between;
+                RoundedPill {
+                    label: Store.setup-step == 0 ? "Skip" : "Back";
+                    clicked => {
+                        if (Store.setup-step == 0) {
+                            Store.dispatch("setup_complete", "", "");
+                        } else {
+                            Store.dispatch("setup_back", "", "");
+                        }
+                    }
+                }
+                RoundedPill {
+                    icon-name: "play";
+                    label: Store.setup-step < 3 ? "Continue" : "Finish & Launch";
+                    active: true;
+                    focused: true;
+                    clicked => { Store.dispatch("setup_next", "", ""); }
+                }
+            }
+        }
+    }
+}
+
+// HOME VIEW: Full-bleed dark hero + left editorial block + 2-pill CTA row + category tabs + single horizontal rail
+export component HomeView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    clip: true;
+
+    // Layer 0: Full-bleed hero artwork
+    Image {
+        width: 100%;
+        height: 100%;
+        source: Store.bg-image;
+        image-fit: cover;
+        opacity: Store.anim-hero-fade;
+    }
+
+    // Smooth obsidian vignette left & bottom edges (zero blur shader)
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(90deg, #0B0D10F2 0%, #0B0D10CC 38%, #0B0D1030 76%, #0B0D1060 100%);
+    }
+    Rectangle {
+        width: 100%;
+        height: 100%;
+        background: @linear-gradient(180deg, #08090B88 0%, #00000000 32%, #0B0D10CC 72%, #08090B 100%);
+    }
+
+    // Editorial Hero Block (NO inline volume bar on Home hero!)
+    VerticalLayout {
+        x: 36px;
+        y: max(92px, root.height * 0.24);
+        width: min(560px, root.width * 0.56);
+        spacing: 12px;
+
+        // Red-dot badge pill
+        Rectangle {
+            height: 26px;
+            border-radius: 13px;
+            background: Theme.glass-surface;
+            border-width: 1px;
+            border-color: Theme.glass-border-strong;
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: 12px;
+                spacing: 6px;
+                alignment: start;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    y: 10px;
+                    border-radius: 3px;
+                    background: Theme.nothing-red;
+                }
+                Text {
+                    text: Store.hero-badge;
+                    font-family: Theme.font-dot;
+                    font-size: 10.5px;
+                    letter-spacing: 0.8px;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Text {
+            text: Store.hero-title;
+            font-family: Theme.font-display;
+            font-weight: 700;
+            font-size: clamp(root.height * 0.068, 30px, 46px);
+            color: #FFFFFF;
+            overflow: elide;
+        }
+
+        Text {
+            text: Store.hero-meta;
+            font-family: Theme.font-dot;
+            font-size: 11px;
+            letter-spacing: 0.8px;
+            color: Theme.text-secondary;
+        }
+
+        Text {
+            text: Store.hero-desc;
+            font-family: Theme.font-sans;
+            font-size: 13.5px;
+            color: #D2D6DC;
+            wrap: word-wrap;
+            max-width: 480px;
+        }
+
+        // Context-aware 2-pill CTA row ONLY
+        HorizontalLayout {
+            spacing: 12px;
+            padding-top: 6px;
+            alignment: start;
+
+            RoundedPill {
+                icon-name: "play";
+                label: Store.hero-is-media ? "Resume" : "Launch";
+                active: true;
+                focused: Store.focus-zone == 1 && Store.hero-cta-idx == 0;
+                clicked => {
+                    if (Store.home-rail.length > 0 && Store.focus-idx >= 0 && Store.focus-idx < Store.home-rail.length) {
+                        Store.dispatch("launch_app", Store.home-rail[Store.focus-idx].key, "home_hero_cta");
+                    }
+                }
+            }
+            RoundedPill {
+                icon-name: "info";
+                label: Store.hero-is-media ? "Details" : "App Options";
+                focused: Store.focus-zone == 1 && Store.hero-cta-idx == 1;
+                clicked => {
+                    if (Store.home-rail.length > 0 && Store.focus-idx >= 0 && Store.focus-idx < Store.home-rail.length) {
+                        Store.dispatch("open_app_menu", Store.home-rail[Store.focus-idx].key, "");
+                    }
+                }
+            }
+        }
+    }
+
+    // Category tabs + single horizontal dock rail
+    VerticalLayout {
+        x: 36px;
+        y: root.height - 208px;
+        width: root.width - 72px;
+        spacing: 14px;
+
+        HorizontalLayout {
+            spacing: 22px;
+            alignment: start;
+            for cat-pair[i] in [
+                { id: "recent", lbl: "RECENT" },
+                { id: "pinned", lbl: "PINNED" },
+                { id: "media", lbl: "MEDIA" },
+                { id: "all", lbl: "ALL APPS" }
+            ] : Rectangle {
+                height: 24px;
+                TouchArea { clicked => { Store.dispatch("set_home_cat", cat-pair.id, ""); } }
+                HorizontalLayout {
+                    spacing: 6px;
+                    alignment: start;
+                    if Store.home-cat == cat-pair.id : Rectangle {
+                        width: 6px;
+                        height: 6px;
+                        y: 9px;
+                        border-radius: 3px;
+                        background: Theme.nothing-red;
+                    }
+                    Text {
+                        text: cat-pair.lbl;
+                        font-family: Theme.font-dot;
+                        font-size: 11px;
+                        letter-spacing: 1px;
+                        color: Store.home-cat == cat-pair.id ? #FFFFFF : Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+
+        rail := Flickable {
+            height: 126px;
+            width: 100%;
+            interactive: true;
+            content-width: max(self.width, Store.home-rail.length * 196px);
+            content-height: 126px;
+            content-x: -(Store.anim-shelf-x * 1px);
+
+            Rectangle {
+                width: max(rail.width, Store.home-rail.length * 196px);
+                height: 126px;
+                for app[i] in Store.home-rail : AppTileCard {
+                    x: i * 196px;
+                    y: 8px;
+                    index: i;
+                    card-width: 180px;
+                    card-height: 106px;
+                    item: app;
+                    focused: Store.focus-zone == 3 && Store.focus-idx == i;
+                    clicked => { Store.dispatch("launch_app", app.key, "home_dock_tile"); }
+                    context-requested => { Store.dispatch("open_app_menu", app.key, ""); }
+                }
+            }
+        }
+    }
+}
+
+// APPS VIEW: Filter pills + 5x3 rounded obsidian glass grid
+export component AppsView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.bg-base;
+
+    private property <length> grid-w: max(360px, root.width - 72px);
+    private property <length> col-w: root.grid-w / 5.0;
+    private property <length> tile-w: root.col-w - 14px;
+    private property <length> tile-h: clamp(root.tile-w * 0.62, 92px, 134px);
+    private property <length> row-h: root.tile-h + 16px;
+    private property <int> rows-n: max(1, floor((Store.apps-grid.length + 4) / 5.0));
+
+    VerticalLayout {
+        padding-left: 36px;
+        padding-right: 36px;
+        padding-top: 76px;
+        padding-bottom: 46px;
+        spacing: 18px;
+
+        // Filter pills
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: start;
+            for f-pair[i] in [
+                { id: "all", lbl: "ALL APPS" },
+                { id: "streaming", lbl: "STREAMING" },
+                { id: "gaming", lbl: "GAMING" },
+                { id: "utilities", lbl: "UTILITIES" },
+                { id: "hidden", lbl: "HIDDEN" }
+            ] : RoundedPill {
+                compact: true;
+                label: f-pair.lbl;
+                active: Store.app-filter == f-pair.id;
+                focused: Store.focus-zone == 2 && Store.app-filter == f-pair.id;
+                clicked => { Store.dispatch("set_app_filter", f-pair.id, ""); }
+            }
+        }
+
+        // 5-column rounded obsidian glass grid
+        apps-flick := Flickable {
+            vertical-stretch: 1;
+            width: root.grid-w;
+            interactive: true;
+            content-width: root.grid-w;
+            content-height: max(self.height, root.rows-n * root.row-h + 16px);
+
+            Rectangle {
+                width: root.grid-w;
+                height: max(apps-flick.height, root.rows-n * root.row-h + 16px);
+
+                for app[i] in Store.apps-grid : AppTileCard {
+                    x: mod(i, 5) * root.col-w;
+                    y: floor(i / 5.0) * root.row-h + 6px;
+                    index: i;
+                    card-width: root.tile-w;
+                    card-height: root.tile-h;
+                    item: app;
+                    focused: Store.focus-zone == 3 && Store.focus-idx == i;
+                    clicked => { Store.dispatch("launch_app", app.key, "apps_grid_tile"); }
+                    context-requested => { Store.dispatch("open_app_menu", app.key, ""); }
+                }
+            }
+        }
+    }
+}
+
+// INPUTS VIEW: Dot-matrix TV INPUTS & SOURCES + horizontal tall HDMI cards + Switch/Rename & CEC pills
+export component InputsView inherits Rectangle {
+    width: 100%;
+    height: 100%;
+    background: Theme.bg-base;
+
+    VerticalLayout {
+        padding-left: 36px;
+        padding-right: 36px;
+        padding-top: 90px;
+        padding-bottom: 52px;
+        spacing: 18px;
+        alignment: start;
+
+        // Red-dot SOURCES pill
+        Rectangle {
+            width: 112px;
+            height: 26px;
+            border-radius: 13px;
+            background: Theme.glass-surface;
+            border-width: 1px;
+            border-color: Theme.glass-border-strong;
+            HorizontalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                spacing: 6px;
+                Rectangle {
+                    width: 6px;
+                    height: 6px;
+                    y: 10px;
+                    border-radius: 3px;
+                    background: Theme.nothing-red;
+                }
+                Text {
+                    text: "SOURCES";
+                    font-family: Theme.font-dot;
+                    font-size: 10.5px;
+                    color: Theme.text-primary;
+                    vertical-alignment: center;
+                }
+            }
+        }
+
+        Text {
+            text: "TV INPUTS & SOURCES";
+            font-family: Theme.font-dot;
+            font-size: 28px;
+            letter-spacing: 1.5px;
+            color: #FFFFFF;
+        }
+
+        if Store.tv-inputs.length == 0 : ObsidianGlassCard {
+            height: 180px;
+            Text {
+                text: "No physical TV HDMI / AV inputs reported by this device.";
+                font-family: Theme.font-sans;
+                font-size: 14px;
+                color: Theme.text-secondary;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        if Store.tv-inputs.length > 0 : HorizontalLayout {
+            spacing: 16px;
+            height: clamp(root.height * 0.44, 240px, 320px);
+
+            for inp[i] in Store.tv-inputs : ObsidianGlassCard {
+                horizontal-stretch: 1;
+                focused: Store.focus-zone == 3 && Store.focus-idx == i;
+                opacity: inp.connected ? 1.0 : 0.55;
+
+                TouchArea {
+                    clicked => { Store.dispatch("input_switch", inp.key, ""); }
+                    changed has-hover => {
+                        if (self.has-hover) { Store.dispatch("hover_tile", "\{i}", ""); }
+                    }
+                }
+
+                VerticalLayout {
+                    padding: 20px;
+                    spacing: 12px;
+                    alignment: space-between;
+
+                    HorizontalLayout {
+                        alignment: center;
+                        if inp.connected : Rectangle {
+                            height: 22px;
+                            border-radius: 11px;
+                            background: #D7192138;
+                            border-width: 1px;
+                            border-color: Theme.nothing-red;
+                            HorizontalLayout {
+                                padding-left: 10px;
+                                padding-right: 10px;
+                                spacing: 5px;
+                                Rectangle {
+                                    width: 6px;
+                                    height: 6px;
+                                    y: 8px;
+                                    border-radius: 3px;
+                                    background: Theme.nothing-red;
+                                }
+                                Text {
+                                    text: "ACTIVE";
+                                    font-family: Theme.font-dot;
+                                    font-size: 9.5px;
+                                    color: #FFFFFF;
+                                    vertical-alignment: center;
+                                }
+                            }
+                        }
+                    }
+
+                    HorizontalLayout {
+                        alignment: center;
+                        ObsidianIcon {
+                            width: 48px;
+                            height: 48px;
+                            name: inp.kind == "hdmi" ? "inputs" : (inp.kind == "antenna" ? "weather" : "gamepad");
+                            icon-color: inp.connected ? #FFFFFF : Theme.text-muted;
+                        }
+                    }
+
+                    VerticalLayout {
+                        spacing: 4px;
+                        Text {
+                            text: inp.label;
+                            font-family: Theme.font-display;
+                            font-weight: 700;
+                            font-size: 18px;
+                            color: inp.connected ? #FFFFFF : Theme.text-secondary;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                        Text {
+                            text: inp.signal-spec;
+                            font-family: Theme.font-dot;
+                            font-size: 10px;
+                            color: Theme.text-secondary;
+                            horizontal-alignment: center;
+                            overflow: elide;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Action pills
+        HorizontalLayout {
+            spacing: 12px;
+            padding-top: 8px;
+            alignment: start;
+            RoundedPill {
+                icon-name: "play";
+                label: "Switch Input";
+                active: true;
+                focused: Store.focus-zone == 4 && Store.hero-cta-idx == 0;
+                clicked => {
+                    if (Store.tv-inputs.length > 0 && Store.focus-idx >= 0 && Store.focus-idx < Store.tv-inputs.length) {
+                        Store.dispatch("input_switch", Store.tv-inputs[Store.focus-idx].key, "");
+                    }
+                }
+            }
+            RoundedPill {
+                icon-name: "gear";
+                label: "Rename & CEC";
+                focused: Store.focus-zone == 4 && Store.hero-cta-idx == 1;
+                clicked => {
+                    if (Store.tv-inputs.length > 0 && Store.focus-idx >= 0 && Store.focus-idx < Store.tv-inputs.length) {
+                        Store.dispatch("input_rename", Store.tv-inputs[Store.focus-idx].label, "");
+                    }
+                }
+            }
+        }
+    }
+}
